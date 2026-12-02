@@ -1,0 +1,19 @@
+{
+  "name": "ASPIREX",
+  "version": "1.0.0",
+  "description": "ASPIREX- Expert-led courses, roadmaps, notes, recordings, practice problem tracker, mock tests, and AI interview simulator.",
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "node backend/server.js"
+  },
+  "keywords": [
+    "education",
+    "placement-prep",
+    "dsa",
+    "mock-tests",
+    "ai-mock-interview"
+  ],
+  "author": "ASPIREX Team",
+  "license": "MIT"
+}
