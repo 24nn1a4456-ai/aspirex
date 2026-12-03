@@ -1,0 +1,752 @@
+(function () {
+  "use strict";
+
+  function createVoiceEngine(callbacks) {
+    callbacks = callbacks || {};
+
+    var mediaStream = null;
+    var micAudioCtx = null;
+    var micAnalyser = null;
+    var micSource = null;
+    var micRaf = null;
+
+    var playbackAudioCtx = null;
+    var playbackSource = null;
+    var playbackAnalyser = null;
+    var speechAbortCtrl = null;
+    var speechGenId = 0;
+
+    var peerConnection = null;
+    var dataChannel = null;
+    var remoteAudioEl = null;
+    var remoteAudioSource = null;
+    var remoteAnalyser = null;
+
+    var recognition = null;
+    var recognitionActive = false;
+    var shouldKeepListening = false;
+    var finalBuffer = "";
+    var interimBuffer = "";
+
+    var isMicEnabled = true;
+    var isCamEnabled = true;
+    var isPaused = false;
+    var isAISpeaking = false;
+    var isDisposed = false;
+    var voiceMode = "voice"; // 'voice' | 'hybrid' | 'text'
+
+    // Calibrated VAD state
+    var noiseFloor = 0.012;
+    var speechStartAt = 0;
+    var lastVoiceAt = 0;
+    var bargeInTriggered = false;
+    var endOfTurnTimer = null;
+    var responseTimeoutTimer = null;
+    var responseTimeoutStage = 0;
+
+    function getAudioCtx(existing) {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!existing || existing.state === "closed") {
+        existing = new Ctx();
+      }
+      if (existing.state === "suspended") {
+        existing.resume().catch(function () {});
+      }
+      return existing;
+    }
+
+    function clearEndOfTurnTimer() {
+      if (endOfTurnTimer) {
+        clearTimeout(endOfTurnTimer);
+        endOfTurnTimer = null;
+      }
+    }
+
+    function clearResponseTimeout() {
+      if (responseTimeoutTimer) {
+        clearTimeout(responseTimeoutTimer);
+        responseTimeoutTimer = null;
+      }
+      responseTimeoutStage = 0;
+    }
+
+    function scheduleResponseTimeout() {
+      clearResponseTimeout();
+      if (isDisposed || isPaused || isAISpeaking || voiceMode === "text") return;
+      responseTimeoutTimer = setTimeout(function () {
+        if (isDisposed || isPaused || isAISpeaking) return;
+        if ((finalBuffer + interimBuffer).trim().length > 0) return;
+        responseTimeoutStage += 1;
+        if (callbacks.onResponseTimeout) {
+          callbacks.onResponseTimeout(responseTimeoutStage);
+        }
+      }, 25000);
+    }
+
+    function commitCurrentSpeech() {
+      clearEndOfTurnTimer();
+      var text = (finalBuffer + " " + interimBuffer).replace(/\s+/g, " ").trim();
+      finalBuffer = "";
+      interimBuffer = "";
+      if (callbacks.onInterimTranscript) callbacks.onInterimTranscript("");
+      if (text && callbacks.onTurnReady) {
+        clearResponseTimeout();
+        callbacks.onTurnReady(text);
+      }
+      return text;
+    }
+
+    function scheduleEndOfTurn() {
+      clearEndOfTurnTimer();
+      if (isDisposed || isPaused || voiceMode === "text") return;
+      var candidate = (finalBuffer + " " + interimBuffer).trim();
+      if (!candidate || candidate.length < 2) return;
+      endOfTurnTimer = setTimeout(function () {
+        if (isDisposed || isPaused || isAISpeaking) return;
+        // Wait if user is still actively vocalizing
+        if (Date.now() - lastVoiceAt < 900) {
+          scheduleEndOfTurn();
+          return;
+        }
+        commitCurrentSpeech();
+      }, 1750);
+    }
+
+    function startMicVadLoop() {
+      if (!mediaStream) return;
+      var audioTracks = mediaStream.getAudioTracks();
+      if (!audioTracks.length) return;
+
+      micAudioCtx = getAudioCtx(micAudioCtx);
+      if (!micAudioCtx) return;
+
+      try {
+        if (micSource) micSource.disconnect();
+        if (micAnalyser) micAnalyser.disconnect();
+        micSource = micAudioCtx.createMediaStreamSource(mediaStream);
+        micAnalyser = micAudioCtx.createAnalyser();
+        micAnalyser.fftSize = 512;
+        micSource.connect(micAnalyser);
+      } catch (e) {
+        return;
+      }
+
+      var samples = new Float32Array(micAnalyser.fftSize);
+      function tick() {
+        if (isDisposed || !micAnalyser || !mediaStream) return;
+        micAnalyser.getFloatTimeDomainData(samples);
+        var sumSq = 0;
+        for (var i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
+        var rms = Math.sqrt(sumSq / samples.length);
+
+        var levelPct = !isMicEnabled || isPaused ? 0 : Math.min(100, Math.round(rms * 550));
+        var threshold = isAISpeaking
+          ? Math.max(noiseFloor * 3.1, 0.055)
+          : Math.max(noiseFloor * 2.4, 0.03);
+
+        var activeSpeech = false;
+        if (isMicEnabled && !isPaused) {
+          if (rms > threshold) {
+            if (!speechStartAt) speechStartAt = Date.now();
+            var sustainedMs = Date.now() - speechStartAt;
+            if (sustainedMs >= 200) {
+              activeSpeech = true;
+              lastVoiceAt = Date.now();
+              clearResponseTimeout();
+
+              // Intentional barge-in while AI is speaking
+              if (isAISpeaking && sustainedMs >= 320 && !bargeInTriggered) {
+                bargeInTriggered = true;
+                handleBargeIn();
+              }
+            }
+          } else {
+            speechStartAt = 0;
+            bargeInTriggered = false;
+            // Adaptive noise floor calibration during quiet intervals
+            noiseFloor = Math.min(0.035, Math.max(0.004, noiseFloor * 0.96 + rms * 0.04));
+          }
+        } else {
+          speechStartAt = 0;
+          bargeInTriggered = false;
+        }
+
+        if (callbacks.onMicLevel) {
+          callbacks.onMicLevel(levelPct, activeSpeech);
+        }
+
+        micRaf = requestAnimationFrame(tick);
+      }
+      if (micRaf) cancelAnimationFrame(micRaf);
+      micRaf = requestAnimationFrame(tick);
+    }
+
+    function handleBargeIn() {
+      stopAISpeech(true);
+      if (dataChannel && dataChannel.readyState === "open") {
+        try {
+          dataChannel.send(JSON.stringify({ type: "response.cancel" }));
+        } catch (e) {}
+      }
+      if (callbacks.onBargeIn) callbacks.onBargeIn();
+      if (shouldKeepListening && !recognitionActive) {
+        startRecognition();
+      }
+    }
+
+    function startRecognition() {
+      if (isDisposed || isPaused || !isMicEnabled || voiceMode === "text") return false;
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        if (callbacks.onSpeechUnsupported) callbacks.onSpeechUnsupported();
+        return false;
+      }
+      if (recognitionActive) return true;
+
+      try {
+        recognition = new SR();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+
+        recognition.onstart = function () {
+          recognitionActive = true;
+          if (callbacks.onListeningChange) callbacks.onListeningChange(true);
+        };
+
+        recognition.onresult = function (event) {
+          if (isPaused || !isMicEnabled) return;
+          // If candidate speaks clearly via SR while AI is speaking, trigger barge-in
+          var chunkInterim = "";
+          var chunkFinal = "";
+          for (var i = event.resultIndex; i < event.results.length; i++) {
+            var t = event.results[i][0].transcript;
+            if (event.results[i].isFinal) chunkFinal += t + " ";
+            else chunkInterim += t;
+          }
+          var totalHeard = (chunkFinal + chunkInterim).trim();
+          if (isAISpeaking && totalHeard.split(/\s+/).length >= 2) {
+            handleBargeIn();
+          }
+          if (isAISpeaking) return;
+
+          if (chunkFinal) finalBuffer = (finalBuffer + " " + chunkFinal).replace(/\s+/g, " ").trim();
+          interimBuffer = chunkInterim.trim();
+
+          var fullDisplay = (finalBuffer + (interimBuffer ? " " + interimBuffer : "")).trim();
+          if (callbacks.onInterimTranscript) callbacks.onInterimTranscript(fullDisplay);
+          if (fullDisplay) {
+            lastVoiceAt = Date.now();
+            clearResponseTimeout();
+            if (voiceMode === "voice") {
+              scheduleEndOfTurn();
+            }
+          }
+        };
+
+        recognition.onerror = function (ev) {
+          recognitionActive = false;
+          if (ev && ev.error === "not-allowed" && callbacks.onError) {
+            callbacks.onError("Microphone permission denied for speech recognition.");
+          }
+        };
+
+        recognition.onend = function () {
+          recognitionActive = false;
+          if (callbacks.onListeningChange) callbacks.onListeningChange(false);
+          if (shouldKeepListening && !isDisposed && !isPaused && isMicEnabled && !isAISpeaking && voiceMode !== "text") {
+            setTimeout(function () {
+              if (shouldKeepListening && !isDisposed && !isPaused && isMicEnabled && !isAISpeaking) {
+                startRecognition();
+              }
+            }, 260);
+          }
+        };
+
+        recognition.start();
+        return true;
+      } catch (e) {
+        recognitionActive = false;
+        return false;
+      }
+    }
+
+    function stopRecognition() {
+      shouldKeepListening = false;
+      clearEndOfTurnTimer();
+      if (recognition) {
+        try { recognition.onend = null; } catch (e) {}
+        try { recognition.stop(); } catch (e) {}
+        recognition = null;
+      }
+      recognitionActive = false;
+      if (callbacks.onListeningChange) callbacks.onListeningChange(false);
+    }
+
+    function pauseRecognitionOnly() {
+      clearEndOfTurnTimer();
+      if (recognition) {
+        try { recognition.onend = null; } catch (e) {}
+        try { recognition.stop(); } catch (e) {}
+        recognition = null;
+      }
+      recognitionActive = false;
+    }
+
+    function stopAISpeech(bargeIn) {
+      speechGenId += 1;
+      isAISpeaking = false;
+      if (speechAbortCtrl) {
+        speechAbortCtrl.abort();
+        speechAbortCtrl = null;
+      }
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
+      if (playbackSource) {
+        playbackSource.onended = null;
+        try { playbackSource.stop(); } catch (e) {}
+        try { playbackSource.disconnect(); } catch (e) {}
+        playbackSource = null;
+      }
+      if (playbackAnalyser) {
+        try { playbackAnalyser.disconnect(); } catch (e) {}
+        playbackAnalyser = null;
+      }
+      if (callbacks.avatarCtrl) {
+        callbacks.avatarCtrl.stopAnalyserSync();
+        if (!bargeIn && !isPaused) callbacks.avatarCtrl.setState("listening");
+      }
+    }
+
+    function speakText(text, settings, onComplete) {
+      if (isDisposed || !text) {
+        if (onComplete) onComplete();
+        return;
+      }
+      stopAISpeech(false);
+      var myGen = speechGenId;
+      settings = settings || {};
+      var avatarCtrl = callbacks.avatarCtrl;
+
+      if (avatarCtrl) avatarCtrl.setState("thinking");
+
+      function finish() {
+        if (myGen !== speechGenId || isDisposed) return;
+        isAISpeaking = false;
+        if (avatarCtrl) {
+          avatarCtrl.stopAnalyserSync();
+          avatarCtrl.setState(isPaused ? "paused" : "listening");
+        }
+        if (!isPaused && isMicEnabled && voiceMode !== "text") {
+          shouldKeepListening = true;
+          startRecognition();
+          scheduleResponseTimeout();
+        }
+        if (onComplete) onComplete();
+      }
+
+      function runBrowserSpeech() {
+        if (myGen !== speechGenId || isDisposed) return;
+        if (!("speechSynthesis" in window)) {
+          finish();
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          var utter = new SpeechSynthesisUtterance(String(text));
+          var gender = settings.interviewerGender === "male" || settings.interviewerVoiceId === "Puck" ? "male" : "female";
+          utter.rate = Math.min(1.2, Math.max(0.8, Number(settings.speakingSpeed) || 1));
+          var pPitch = settings.interviewerPersonality === "friendly" ? 0.08 : (settings.interviewerPersonality === "strict-corporate" ? -0.06 : 0);
+          utter.pitch = Math.min(2, Math.max(0.5, (gender === "male" ? 0.88 : 1.08) + pPitch));
+
+          var voices = window.speechSynthesis.getVoices() || [];
+          var wantRx = gender === "male"
+            ? /male|david|mark|guy|daniel|alex|aaron|fred|jorge|tom/i
+            : /female|zira|samantha|victoria|karen|susan|ava|jenny|aria|serena|google.*us english/i;
+          var oppRx = gender === "male"
+            ? /female|zira|samantha|victoria|karen|susan|ava|jenny|aria|serena/i
+            : /male|david|mark|guy|daniel|aaron|fred|jorge|tom/i;
+          var chosen = voices.find(function (v) { return /en/i.test(v.lang) && wantRx.test(v.name); }) ||
+            voices.find(function (v) { return /en/i.test(v.lang) && !oppRx.test(v.name); }) ||
+            voices.find(function (v) { return /en/i.test(v.lang); });
+          if (chosen) utter.voice = chosen;
+
+          utter.onstart = function () {
+            if (myGen !== speechGenId) return;
+            isAISpeaking = true;
+            if (avatarCtrl) avatarCtrl.setState("speaking");
+          };
+          utter.onboundary = function (evt) {
+            if (myGen !== speechGenId || !avatarCtrl) return;
+            var ch = String(text).slice(evt.charIndex || 0, (evt.charIndex || 0) + (evt.charLength || 2));
+            var hasOpenVowel = /[aeiou]/i.test(ch);
+            avatarCtrl.pulseSyllable(hasOpenVowel ? 0.82 : 0.48);
+          };
+          utter.onend = finish;
+          utter.onerror = finish;
+          window.speechSynthesis.speak(utter);
+        } catch (e) {
+          finish();
+        }
+      }
+
+      if (!settings.useServerTTS) {
+        runBrowserSpeech();
+        return;
+      }
+
+      speechAbortCtrl = new AbortController();
+      playbackAudioCtx = getAudioCtx(playbackAudioCtx);
+
+      fetch("/api/ai/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: speechAbortCtrl.signal,
+        body: JSON.stringify({
+          text: String(text),
+          voice: settings.interviewerVoiceId || (settings.interviewerGender === "male" ? "Puck" : "Kore"),
+          personality: settings.interviewerPersonality || "professional",
+          speed: settings.speakingSpeed || 1
+        })
+      })
+        .then(function (r) {
+          return r.json().then(function (d) {
+            if (!r.ok || !d || !d.success || !d.audio) throw new Error((d && d.error) || "TTS unavailable");
+            return d;
+          });
+        })
+        .then(function (body) {
+          if (myGen !== speechGenId || isDisposed) return;
+          speechAbortCtrl = null;
+          playbackAudioCtx = getAudioCtx(playbackAudioCtx);
+          if (!playbackAudioCtx) {
+            runBrowserSpeech();
+            return;
+          }
+          var bin = window.atob(body.audio);
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return playbackAudioCtx.decodeAudioData(bytes.buffer).then(function (audioBuf) {
+            if (myGen !== speechGenId || isDisposed) return;
+            var src = playbackAudioCtx.createBufferSource();
+            var analyser = playbackAudioCtx.createAnalyser();
+            analyser.fftSize = 512;
+            src.buffer = audioBuf;
+            src.connect(analyser);
+            analyser.connect(playbackAudioCtx.destination);
+            playbackSource = src;
+            playbackAnalyser = analyser;
+            isAISpeaking = true;
+            if (avatarCtrl) {
+              avatarCtrl.setState("speaking");
+              avatarCtrl.startAnalyserSync(analyser);
+            }
+            src.onended = finish;
+            src.start(0);
+          });
+        })
+        .catch(function (err) {
+          if (myGen !== speechGenId || isDisposed || (err && err.name === "AbortError")) return;
+          speechAbortCtrl = null;
+          runBrowserSpeech();
+        });
+    }
+
+    function connectOpenAIRealtime(sessionId, settings) {
+      return fetch("/api/interview/realtime-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: sessionId })
+      })
+        .then(function (r) {
+          return r.json().then(function (d) {
+            if (!r.ok || !d || !d.success || !d.clientSecret) {
+              throw new Error((d && d.error) || "Realtime token unavailable");
+            }
+            return d;
+          });
+        })
+        .then(function (tokenData) {
+          if (isDisposed || !mediaStream) throw new Error("Media stream not ready");
+          var pc = new RTCPeerConnection();
+          peerConnection = pc;
+
+          var audioTracks = mediaStream.getAudioTracks();
+          if (audioTracks.length) {
+            pc.addTrack(audioTracks[0], mediaStream);
+          }
+
+          remoteAudioEl = document.createElement("audio");
+          remoteAudioEl.autoplay = true;
+          remoteAudioEl.playsInline = true;
+
+          pc.ontrack = function (evt) {
+            var stream = evt.streams && evt.streams[0];
+            if (!stream) return;
+            remoteAudioEl.srcObject = stream;
+            try {
+              playbackAudioCtx = getAudioCtx(playbackAudioCtx);
+              if (playbackAudioCtx) {
+                remoteAudioSource = playbackAudioCtx.createMediaStreamSource(stream);
+                remoteAnalyser = playbackAudioCtx.createAnalyser();
+                remoteAnalyser.fftSize = 512;
+                remoteAudioSource.connect(remoteAnalyser);
+                if (callbacks.avatarCtrl) {
+                  callbacks.avatarCtrl.startAnalyserSync(remoteAnalyser);
+                }
+              }
+            } catch (e) {}
+          };
+
+          var dc = pc.createDataChannel("oai-events");
+          dataChannel = dc;
+          var aiTextAcc = "";
+
+          dc.onopen = function () {
+            // Trigger initial interviewer greeting
+            dc.send(JSON.stringify({
+              type: "response.create",
+              response: {
+                modalities: ["audio", "text"],
+                instructions: "Greet the candidate warmly according to your persona, state what interview this is, and ask if they are ready to begin."
+              }
+            }));
+          };
+
+          dc.onmessage = function (evt) {
+            if (isDisposed) return;
+            var msg;
+            try { msg = JSON.parse(evt.data); } catch (e) { return; }
+
+            if (msg.type === "output_audio_buffer.started" || msg.type === "response.audio.delta") {
+              isAISpeaking = true;
+              if (callbacks.avatarCtrl) callbacks.avatarCtrl.setState("speaking");
+            } else if (msg.type === "response.audio_transcript.delta" && msg.delta) {
+              aiTextAcc += msg.delta;
+            } else if (msg.type === "response.audio_transcript.done" || msg.type === "response.done") {
+              if (aiTextAcc.trim()) {
+                var spoken = aiTextAcc.trim();
+                aiTextAcc = "";
+                if (callbacks.onRealtimeTurn) callbacks.onRealtimeTurn("interviewer", spoken);
+              }
+              if (msg.type === "response.done") {
+                isAISpeaking = false;
+                if (callbacks.avatarCtrl) callbacks.avatarCtrl.setState(isPaused ? "paused" : "listening");
+              }
+            } else if (msg.type === "input_audio_buffer.speech_started") {
+              isAISpeaking = false;
+              if (callbacks.avatarCtrl) callbacks.avatarCtrl.setState("listening");
+              if (callbacks.onBargeIn) callbacks.onBargeIn();
+            } else if (msg.type === "conversation.item.input_audio_transcription.completed" && msg.transcript) {
+              if (callbacks.onRealtimeTurn) callbacks.onRealtimeTurn("candidate", String(msg.transcript).trim());
+            }
+          };
+
+          return pc.createOffer()
+            .then(function (offer) {
+              return pc.setLocalDescription(offer).then(function () { return offer; });
+            })
+            .then(function (offer) {
+              return fetch("https://api.openai.com/v1/realtime?model=" + encodeURIComponent(tokenData.model), {
+                method: "POST",
+                headers: {
+                  Authorization: "Bearer " + tokenData.clientSecret,
+                  "Content-Type": "application/sdp"
+                },
+                body: offer.sdp
+              });
+            })
+            .then(function (sdpRes) {
+              if (!sdpRes.ok) throw new Error("WebRTC SDP handshake failed");
+              return sdpRes.text();
+            })
+            .then(function (answerSdp) {
+              return pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+            })
+            .then(function () {
+              return { connected: true, model: tokenData.model };
+            });
+        });
+    }
+
+    function startMedia(opts) {
+      opts = opts || {};
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return Promise.reject(new Error("Camera and microphone access requires a modern browser on localhost or HTTPS."));
+      }
+      isDisposed = false;
+      return navigator.mediaDevices.getUserMedia({
+        audio: opts.audio === false ? false : { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: opts.video === false ? false : { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
+      }).then(function (stream) {
+        if (isDisposed) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          return null;
+        }
+        mediaStream = stream;
+        isMicEnabled = opts.audio !== false;
+        isCamEnabled = opts.video !== false;
+        stream.getTracks().forEach(function (track) {
+          track.onended = function () {
+            if (!isDisposed && callbacks.onTrackEnded) callbacks.onTrackEnded(track.kind);
+          };
+        });
+        startMicVadLoop();
+        return stream;
+      });
+    }
+
+    function setMicEnabled(enabled) {
+      isMicEnabled = Boolean(enabled);
+      if (mediaStream) {
+        mediaStream.getAudioTracks().forEach(function (t) { t.enabled = isMicEnabled; });
+      }
+      if (!isMicEnabled) {
+        pauseRecognitionOnly();
+        clearResponseTimeout();
+      } else if (!isPaused && !isAISpeaking && voiceMode !== "text") {
+        shouldKeepListening = true;
+        startRecognition();
+        scheduleResponseTimeout();
+      }
+      if (peerConnection) {
+        peerConnection.getSenders().forEach(function (s) {
+          if (s.track && s.track.kind === "audio") s.track.enabled = isMicEnabled;
+        });
+      }
+      return isMicEnabled;
+    }
+
+    function setCamEnabled(enabled) {
+      isCamEnabled = Boolean(enabled);
+      if (mediaStream) {
+        mediaStream.getVideoTracks().forEach(function (t) { t.enabled = isCamEnabled; });
+      }
+      return isCamEnabled;
+    }
+
+    function setPaused(paused) {
+      isPaused = Boolean(paused);
+      if (isPaused) {
+        stopAISpeech(false);
+        pauseRecognitionOnly();
+        clearResponseTimeout();
+        if (callbacks.avatarCtrl) callbacks.avatarCtrl.setState("paused");
+      } else {
+        if (callbacks.avatarCtrl) callbacks.avatarCtrl.setState("listening");
+        if (isMicEnabled && voiceMode !== "text") {
+          shouldKeepListening = true;
+          startRecognition();
+          scheduleResponseTimeout();
+        }
+      }
+    }
+
+    function setVoiceMode(mode) {
+      if (mode && mode.toLowerCase().indexOf("text") === 0) voiceMode = "text";
+      else if (mode && mode.toLowerCase().indexOf("hybrid") >= 0) voiceMode = "hybrid";
+      else voiceMode = "voice";
+      if (voiceMode === "text") pauseRecognitionOnly();
+    }
+
+    function cleanupAll() {
+      isDisposed = true;
+      shouldKeepListening = false;
+      clearEndOfTurnTimer();
+      clearResponseTimeout();
+      stopAISpeech(false);
+      stopRecognition();
+
+      if (micRaf) {
+        cancelAnimationFrame(micRaf);
+        micRaf = null;
+      }
+      if (micSource) {
+        try { micSource.disconnect(); } catch (e) {}
+        micSource = null;
+      }
+      if (micAnalyser) {
+        try { micAnalyser.disconnect(); } catch (e) {}
+        micAnalyser = null;
+      }
+      if (micAudioCtx) {
+        try { micAudioCtx.close(); } catch (e) {}
+        micAudioCtx = null;
+      }
+      if (remoteAudioSource) {
+        try { remoteAudioSource.disconnect(); } catch (e) {}
+        remoteAudioSource = null;
+      }
+      if (remoteAnalyser) {
+        try { remoteAnalyser.disconnect(); } catch (e) {}
+        remoteAnalyser = null;
+      }
+      if (remoteAudioEl) {
+        try { remoteAudioEl.pause(); } catch (e) {}
+        remoteAudioEl.srcObject = null;
+        remoteAudioEl = null;
+      }
+      if (dataChannel) {
+        try { dataChannel.close(); } catch (e) {}
+        dataChannel = null;
+      }
+      if (peerConnection) {
+        try { peerConnection.close(); } catch (e) {}
+        peerConnection = null;
+      }
+      if (playbackAudioCtx) {
+        try { playbackAudioCtx.close(); } catch (e) {}
+        playbackAudioCtx = null;
+      }
+
+      var stoppedCount = 0;
+      var allEnded = true;
+      if (mediaStream) {
+        var tracks = mediaStream.getTracks();
+        tracks.forEach(function (track) {
+          track.onended = null;
+          try { track.stop(); } catch (e) {}
+          stoppedCount += 1;
+          if (track.readyState !== "ended") allEnded = false;
+        });
+        mediaStream = null;
+      }
+
+      document.querySelectorAll("#candidate-camera-preview").forEach(function (video) {
+        try { video.pause(); } catch (e) {}
+        video.srcObject = null;
+      });
+
+      return { stoppedTracksCount: stoppedCount, allTracksEnded: allEnded };
+    }
+
+    return {
+      startMedia: startMedia,
+      getStream: function () { return mediaStream; },
+      speakText: speakText,
+      stopAISpeech: stopAISpeech,
+      startListening: function () {
+        shouldKeepListening = true;
+        return startRecognition();
+      },
+      stopListening: stopRecognition,
+      commitCurrentSpeech: commitCurrentSpeech,
+      connectOpenAIRealtime: connectOpenAIRealtime,
+      setMicEnabled: setMicEnabled,
+      setCamEnabled: setCamEnabled,
+      setPaused: setPaused,
+      setVoiceMode: setVoiceMode,
+      isMicEnabled: function () { return isMicEnabled; },
+      isCamEnabled: function () { return isCamEnabled; },
+      isPaused: function () { return isPaused; },
+      isAISpeaking: function () { return isAISpeaking; },
+      cleanupAll: cleanupAll
+    };
+  }
+
+  window.AspirexVoiceEngine = {
+    create: createVoiceEngine
+  };
+})();

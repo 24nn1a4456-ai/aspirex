@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="ASPIREX – Expert-led courses, roadmaps, notes, recordings and mock tests to help college students crack placements.">
+  <meta name="theme-color" content="#7c5cff">
+  <meta name="referrer" content="no-referrer">
+  <title>ASPIREX – Learn &amp; Practice Coding</title>
+
+  <!-- Fonts -->
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="css/style.css?v=7">
+  <link rel="stylesheet" href="css/auth-gate.css?v=3">
+</head>
+<body class="auth-required">
+
+<!-- ─── 3D Background Canvas ─────────────── -->
+<canvas id="scene"></canvas>
+
+<!-- ─── Header ───────────────────────────── -->
+<header>
+  <a class="logo" href="#home"><img src="assets/aspirex-logo.svg" alt="ASPIREX"></a>
+  <nav id="nav">
+    <a href="#home">Home</a>
+    <a href="#courses">Courses</a>
+    <a href="#roadmaps">Roadmaps</a>
+    <a href="#notes">Notes</a>
+    <a href="#recordings">Recordings</a>
+    <a href="#practice">Practice</a>
+    <a href="#mocktests">Mock Tests</a>
+    <a href="#mockinterview">AI Interview</a>
+    <a href="#dashboard">Dashboard</a>
+  </nav>
+  <button class="btn lb" id="lg">Login</button>
+  <button id="tg" aria-label="Toggle theme">◐</button>
+  <button class="mobile-nav-toggle" id="mobile-nav-btn" aria-label="Toggle navigation menu" aria-expanded="false">☰</button>
+</header>
+
+<!-- ─── Main Content ─────────────────────── -->
+<main>
+
+  <!-- ━━━ HOME ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab on" id="t-home">
+    <div class="wrap hero"><div>
+      <h1>Ignite your <em>tech career</em> with ASPIREX</h1>
+      <p class="sub">Expert-led courses, roadmaps, notes, recordings and mock tests: everything a student needs to crack placements.</p>
+      <div class="row">
+        <a class="btn" href="#courses">Explore courses</a>
+        <a class="btn ig" href="https://www.instagram.com/mv2.aspirex?stkn=dHhubHIyNGh5cng0" target="_blank" rel="noopener noreferrer">📸 Follow on Instagram</a>
+      </div>
+    </div></div>
+
+    <div class="wrap">
+      <!-- Community Banner -->
+      <div class="card comm">
+        <div>
+          <h2>Join our community 🎓</h2>
+          <p class="lead">Daily doubts, placement updates, free resources and a network of learners. Be part of it!</p>
+        </div>
+        <div class="row">
+          <a
+            class="btn"
+            href="https://chat.whatsapp.com/DncgRApLn1UIwHssRMZnFK"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            💬 Join WhatsApp Community
+          </a>
+          <a
+            class="btn ig"
+            href="https://www.instagram.com/mv2.aspirex?stkn=dHhubHIyNGh5cng0"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            📸 Follow on Instagram
+          </a>
+          <a class="btn g" data-l="yt" target="_blank" rel="noopener noreferrer">▶️ YouTube Channel</a>
+        </div>
+      </div>
+
+      <!-- Feature cards -->
+      <div class="grid">
+        <div class="card fade-up"><h3>Live classes</h3><p>Interactive sessions with doubt solving, then recordings to revise.</p></div>
+        <div class="card fade-up"><h3>Clear roadmaps</h3><p>Step-by-step paths for AI, data, Java and Python backend careers.</p></div>
+        <div class="card fade-up"><h3>Notes &amp; recordings</h3><p>Handwritten notes, AI summaries and PDFs for every topic.</p></div>
+        <div class="card fade-up"><h3>AI Mock Interviews</h3><p>Realistic technical &amp; behavioral interview simulator with instant AI feedback.</p></div>
+      </div>
+
+      <!-- About Us -->
+      <h2 id="about" style="margin-top:80px" class="fade-up">About Us</h2>
+      <p class="lead fade-up">ASPIREX is a student-driven learning community where college students come together to learn, share knowledge, build projects, and develop industry-ready skills. We believe in growing together through teamwork, practical learning, peer discussions, and collaboration. Our goal is to help every student transform their ideas into skills and their skills into successful careers.</p>
+      <div class="split about-cards" style="max-width:none">
+        <div class="card fade-up"><h3>Our Mission</h3><p>To make quality technical education accessible and practical by helping students develop coding, problem-solving, and career-ready skills.</p></div>
+        <div class="card fade-up"><h3>Learn Together</h3><p>We believe learning becomes more powerful when students learn together. Share knowledge, discuss doubts, help friends, and grow as a team.</p></div>
+        <div class="card fade-up"><h3>Build Together</h3><p>Collaborate with fellow college students, work on real-world projects, exchange ideas, participate in challenges, and turn creative ideas into working solutions.</p></div>
+        <div class="card fade-up"><h3>Our Community</h3><p>ASPIREX brings passionate college students together to support each other, explore new technologies, improve their skills, and prepare for future opportunities.</p></div>
+      </div>
+
+      <!-- FAQ Section -->
+      <h2 style="margin-top:80px" class="fade-up">Frequently Asked Questions ❓</h2>
+      <div class="grid" style="grid-template-columns:1fr;max-width:760px">
+        <details class="card fade-up faq-item">
+          <summary style="cursor:pointer;font-weight:600;font-size:1.05rem">How do I get started with ASPIREX?</summary>
+          <p style="margin-top:10px">Create an account or log in to explore courses, coding practice, aptitude, roadmaps, tests, and projects.</p>
+        </details>
+        <details class="card fade-up faq-item">
+          <summary style="cursor:pointer;font-weight:600;font-size:1.05rem">How does the learning roadmap work?</summary>
+          <p style="margin-top:10px">Follow our level-based roadmap, complete each level, unlock the next one, and get suggestions to improve your skills.</p>
+        </details>
+        <details class="card fade-up faq-item">
+          <summary style="cursor:pointer;font-weight:600;font-size:1.05rem">Can I practice coding and aptitude on ASPIREX?</summary>
+          <p style="margin-top:10px">Yes! You can practice programming problems, quantitative aptitude, logical reasoning, and verbal ability to improve your problem-solving skills.</p>
+        </details>
+        <details class="card fade-up faq-item">
+          <summary style="cursor:pointer;font-weight:600;font-size:1.05rem">Can I track my learning progress?</summary>
+          <p style="margin-top:10px">Yes! Track your completed activities, learning progress, and achievements through your ASPIREX dashboard.</p>
+        </details>
+      </div>
+
+      <!-- Footer -->
+      <footer class="f">
+        <b class="logo"><img src="assets/aspirex-logo.svg" alt="ASPIREX"></b>
+        <p>Learn · Practice · Get Placed</p>
+        <div>
+          <a href="#courses">Courses</a>
+          <a href="#roadmaps">Roadmaps</a>
+          <a href="#practice">Practice</a>
+          <a href="#notes">Notes</a>
+          <a href="#recordings">Recordings</a>
+          <a href="#mocktests">Mock Tests</a>
+          <a href="#mockinterview">AI Interview</a>
+          <a href="https://chat.whatsapp.com/DncgRApLn1UIwHssRMZnFK" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a href="https://www.instagram.com/mv2.aspirex?stkn=dHhubHIyNGh5cng0" target="_blank" rel="noopener noreferrer">Instagram</a>
+          <a href="mailto:mv2campuscatalyst@gmail.com">mv2campuscatalyst@gmail.com</a>
+        </div>
+        <p style="margin:10px 0 4px;font-size:0.9rem;color:var(--mut);">For more queries, contact our email: <a href="mailto:mv2campuscatalyst@gmail.com" style="color:var(--a);font-weight:600;">mv2campuscatalyst@gmail.com</a></p>
+        <small>© 2026 ASPIREX. All rights reserved.</small>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ━━━ COURSES ━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-courses"><div class="wrap">
+    <!-- Catalog Header -->
+    <div style="margin-bottom:28px">
+      <h2>Explore Courses That Build Your Future</h2>
+      <p class="lead">Learn industry-relevant skills through structured learning, practical exercises and expert-led sessions.</p>
+    </div>
+
+    <!-- Search & Filter Controls -->
+    <div class="section-toolbar">
+      <div class="search-box-wrap">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="course-search-input" placeholder="Search courses by topic, tech, or title (e.g. AI, Python, DSA)..." />
+      </div>
+      <div class="pills" id="course-category-pills" style="margin:0"></div>
+    </div>
+
+    <!-- Course Cards Grid -->
+    <div class="grid" id="cg"></div>
+  </div></section>
+
+  <!-- ━━━ COURSE DETAIL VIEW ━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-course-detail"><div class="wrap" id="course-detail-container">
+    <!-- Populated dynamically via renderCourseDetail(id) -->
+  </div></section>
+
+  <!-- ━━━ ROADMAPS ━━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-roadmaps"><div class="wrap">
+    <div style="margin-bottom:28px">
+      <h2>Learning Roadmaps</h2>
+      <p class="lead">Select your career destination. Follow curated milestones with actionable topics and recommended resources.</p>
+    </div>
+    <div class="pills" id="rp"></div>
+    <div class="roadmap-catalog-grid" id="roadmap-catalog-grid" style="margin-top:24px"></div>
+  </div></section>
+
+  <!-- ━━━ ROADMAP DETAIL VIEW ━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-roadmap-detail"><div class="wrap" id="roadmap-detail-container">
+    <!-- Populated dynamically via renderRoadmapDetail(key) -->
+  </div></section>
+
+  <!-- ━━━ NOTES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-notes"><div class="wrap">
+    <div style="margin-bottom:28px">
+      <h2>Handwritten Notes &amp; Revision Guides</h2>
+      <p class="lead">Exclusively crafted handwritten notes with clear architectural diagrams, formulas, and interview quick-revision sheets.</p>
+    </div>
+
+    <!-- Search & Filter Controls -->
+    <div class="section-toolbar">
+      <div class="search-box-wrap">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="note-search-input" placeholder="Search notes by subject, keyword, or title..." />
+      </div>
+      <div class="pills" id="np" style="margin:0"></div>
+    </div>
+
+    <div class="grid" id="ng"></div>
+  </div></section>
+
+  <!-- ━━━ RECORDINGS ━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-recordings"><div class="wrap">
+    <div style="margin-bottom:28px">
+      <h2>Class Recordings</h2>
+      <p class="lead">Every live class session is archived with structured timestamps and code walkthroughs. Click to watch on YouTube.</p>
+    </div>
+
+    <!-- Filter Pills -->
+    <div class="pills" id="recording-pills" style="margin-bottom:24px"></div>
+
+    <div class="grid" id="vg"></div>
+  </div></section>
+
+  <!-- ━━━ PRACTICE ━━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-practice"><div class="wrap">
+    <div style="margin-bottom:28px">
+
+      <h2>Practice Problems</h2>
+      <p class="lead">Solve top handpicked placement coding problems on LeetCode. Tick solved items to maintain streak and completion metrics.</p>
+    </div>
+
+    <!-- Search & Filter Toolbar -->
+    <div class="section-toolbar">
+      <div class="search-box-wrap">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="practice-search-input" placeholder="Search problems by name, tag, or topic..." />
+      </div>
+      <div class="pills" id="pk" style="margin:0"></div>
+    </div>
+
+    <div id="pp"></div>
+    <div id="pl" class="pls"></div>
+  </div></section>
+
+  <!-- ━━━ MOCK TESTS ━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-mocktests"><div class="wrap">
+    <div style="margin-bottom:28px">
+      <span class="chip">⏱️ Real Placement Assessment Simulator</span>
+      <h2>Mock Tests &amp; Online Assessments</h2>
+      <p class="lead">Simulate timed placement exams across Aptitude, CS Fundamentals, Operating Systems, DBMS, and SQL with automated instant scoring.</p>
+    </div>
+
+    <div class="pills" id="mp" style="margin-bottom:24px"></div>
+    <div id="mb" class="q"></div>
+  </div></section>
+
+  <!-- ━━━ AI MOCK INTERVIEW ━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-mockinterview"><div class="wrap">
+    <div style="margin-bottom:28px">
+
+      <h2>ASPIREX AI Interview Studio</h2>
+      <p class="lead">Practice smarter. Answer confidently. Improve continuously.</p>
+    </div>
+
+    <!-- Status & Student Readiness Banner -->
+    <div id="interview-status-banner"></div>
+
+    <!-- Category Filter Pills -->
+    <div class="pills" id="ip" style="margin-bottom:24px"></div>
+
+    <!-- 1. Track Dashboard View -->
+    <div id="interview-dashboard-view">
+      <div class="interview-dashboard-grid" id="interview-tracks-grid"></div>
+      <div id="interview-history-panel" style="margin-top:34px"></div>
+    </div>
+
+    <!-- 2. Interview Configuration Modal / View -->
+    <div id="interview-config-view" style="display:none"></div>
+
+    <!-- 3. AI Interview Room View -->
+    <div id="interview-room-view" style="display:none">
+      <div id="interview-stage" class="interview-wrap"></div>
+    </div>
+  </div></section>
+
+  <!-- ━━━ DASHBOARD ━━━━━━━━━━━━━━━━━━━━━━━━ -->
+  <section class="tab" id="t-dashboard"><div class="wrap">
+    <h2>My Dashboard</h2>
+    <div id="dc" style="margin-top:20px"></div>
+  </div></section>
+
+  <!-- Toast notification -->
+  <div id="toast"></div>
+
+</main>
+
+<!-- Dedicated authentication page; visible until the initial session check completes. -->
+<div id="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" aria-hidden="true">
+  <div id="auth-gate-inner">
+    <div class="auth-brand">
+      <img src="assets/aspirex-logo.svg" alt="ASPIREX">
+      <span>Student Learning Platform</span>
+    </div>
+    <div class="auth-page-grid">
+      <section class="auth-welcome">
+        <span class="chip">Learn · Practice · Get Placed</span>
+        <h1>Your next skill starts <em>here.</em></h1>
+        <p>Build your skills with expert-led courses, clear roadmaps, hands-on practice, and career-focused tools.</p>
+        <div class="auth-benefits">
+          <span>✦ Structured learning paths</span>
+          <span>✦ Practice for your next opportunity</span>
+          <span>✦ Track your progress as you grow</span>
+        </div>
+      </section>
+      <section class="auth-panel" aria-labelledby="auth-gate-title">
+        <div class="ag-header">
+          <h2 id="auth-gate-title">Welcome to ASPIREX</h2>
+          <p id="auth-gate-subtitle">Checking your student session...</p>
+        </div>
+        <div id="auth-gate-card-slot"></div>
+      </section>
+    </div>
+    <footer class="auth-footer">
+      <img src="assets/aspirex-logo.svg" alt="ASPIREX">
+      <span>Learn · Practice · Get Placed</span>
+    </footer>
+  </div>
+</div>
+
+<!-- Course enrollment QR dialog -->
+<div id="enrollment-qr-modal" class="enrollment-qr-modal" role="dialog" aria-modal="true" aria-labelledby="enrollment-qr-heading" aria-hidden="true">
+  <div class="enrollment-qr-dialog">
+    <span class="chip">Course Enrollment</span>
+    <h2 id="enrollment-qr-heading">Scan QR Code to Enroll</h2>
+    <p class="enrollment-qr-course" id="enrollment-qr-course"></p>
+    <div class="enrollment-qr-frame" id="enrollment-qr-frame">
+      <img id="enrollment-qr-image" src="assets/enrollment-qr.png" alt="ASPIREX course enrollment QR code" hidden>
+    </div>
+    <p class="enrollment-qr-instruction">Scan this QR code using your mobile phone to continue course enrollment.</p>
+    <p class="enrollment-qr-status" id="enrollment-qr-status" role="status" aria-live="polite"></p>
+    <button class="btn enrollment-qr-close" id="enrollment-qr-close" type="button">Close</button>
+  </div>
+</div>
+
+<!-- ─── Scripts ───────────────────────────── -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/data.js?v=5"></script>
+<script src="js/courses-catalog-override.js"></script>
+<script src="js/roadmaps-levels.js?v=2"></script>
+<script src="js/scene.js?v=4"></script>
+<script src="js/interview-avatar.js?v=3"></script>
+<script src="js/interview-voice-engine.js?v=2"></script>
+<script src="js/interview-studio.js?v=4"></script>
+<script src="js/interview-rag-ui.js?v=2"></script>
+<script src="js/app.js?v=13"></script>
+
+<!-- Counter animation for stats -->
+<script>
+(function() {
+  var counted = false;
+  var observer = new IntersectionObserver(function(entries) {
+    entries.forEach(function(entry) {
+      if (entry.isIntersecting && !counted) {
+        counted = true;
+        document.querySelectorAll('[data-count]').forEach(function(el) {
+          var target = parseInt(el.dataset.count);
+          var suffix = el.textContent.includes('+') ? '+' : '';
+          var current = 0;
+          var step = Math.max(1, Math.floor(target / 60));
+          var timer = setInterval(function() {
+            current += step;
+            if (current >= target) {
+              current = target;
+              clearInterval(timer);
+            }
+            el.textContent = current + suffix;
+          }, 20);
+        });
+      }
+    });
+  }, { threshold: 0.3 });
+
+  document.querySelectorAll('[data-count]').forEach(function(el) {
+    observer.observe(el);
+  });
+
+  // Scroll-triggered fade-up animations
+  var fadeObserver = new IntersectionObserver(function(entries) {
+    entries.forEach(function(entry) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+      }
+    });
+  }, { threshold: 0.1 });
+
+  // Observe after a short delay to catch dynamically added elements
+  function observeFadeUps() {
+    document.querySelectorAll('.fade-up').forEach(function(el) {
+      fadeObserver.observe(el);
+    });
+  }
+  observeFadeUps();
+  // Re-observe when hash changes (tab switches)
+  addEventListener('hashchange', function() {
+    setTimeout(observeFadeUps, 100);
+  });
+})();
+</script>
+
+<div id="page-loader-overlay" class="page-loader-overlay">
+  <div class="page-loader-box">
+    <div class="page-loader-logo-wrap">
+      <div class="page-loader-ring"></div>
+      <img src="assets/aspirex-logo.svg" alt="ASPIREX" class="page-loader-logo">
+    </div>
+    <div class="page-loader-text">ASPIREX</div>
+  </div>
+</div>
+<script>
+  window.addEventListener('load', function () {
+    var loader = document.getElementById('page-loader-overlay');
+    if (loader) {
+      setTimeout(function () {
+        loader.classList.add('is-hidden');
+        setTimeout(function () { loader.remove(); }, 450);
+      }, 500);
+    }
+  });
+</script>
+</body>
+</html>
