@@ -131,17 +131,40 @@
     canvasEl.width = 1024;
     canvasEl.height = 576;
 
+    var WARP_W = 130;
+    var WARP_H = 90;
+    var MX = 65;
+    var MY = 22;
+    var patchX = anchor.mouthX - MX;
+    var patchY = anchor.mouthY - MY;
+
     var img = new Image();
     var imgLoaded = false;
     var destroyed = false;
-    img.onload = function () { imgLoaded = true; };
-    img.src = anchor.src;
+    var jawBuf = document.createElement("canvas");
+    jawBuf.width = WARP_W;
+    jawBuf.height = WARP_H;
+    var jawCtx = jawBuf.getContext("2d");
+    var outBuf = document.createElement("canvas");
+    outBuf.width = WARP_W;
+    outBuf.height = WARP_H;
+    var outCtx = outBuf.getContext("2d");
+    var srcPixels = null;
+    var warpImgData = outCtx ? outCtx.createImageData(WARP_W, WARP_H) : null;
 
-    // Offscreen lip-feather mask buffer for natural jaw/lip warping
-    var mouthBuf = document.createElement("canvas");
-    mouthBuf.width = 110;
-    mouthBuf.height = 68;
-    var mouthCtx = mouthBuf.getContext("2d");
+    img.onload = function () {
+      imgLoaded = true;
+      if (jawCtx && outCtx) {
+        try {
+          jawCtx.clearRect(0, 0, WARP_W, WARP_H);
+          jawCtx.drawImage(img, patchX, patchY, WARP_W, WARP_H, 0, 0, WARP_W, WARP_H);
+          srcPixels = jawCtx.getImageData(0, 0, WARP_W, WARP_H).data;
+        } catch (e) {
+          srcPixels = null;
+        }
+      }
+    };
+    img.src = anchor.src;
 
     var currentState = "listening";
     var rafId = null;
@@ -198,20 +221,24 @@
         targetSpread = 0.92 + Math.min(0.28, Math.max(-0.18, (midBand - lowBand * 0.45) / 1350));
         targetRound = Math.max(0, Math.min(0.85, (lowBand - midBand * 0.6) / 950));
       } else if (currentState === "speaking") {
-        if (now - lastSyllablePulseAt > 165) {
-          targetOpen = 0.28 + 0.48 * Math.abs(Math.sin(t * 11.2) * Math.cos(t * 4.7));
-          targetSpread = 0.94 + Math.sin(t * 7.2) * 0.12;
-          targetRound = Math.max(0, Math.cos(t * 5.1) * 0.38);
+        if (now - lastSyllablePulseAt > 190) {
+          // Natural speech cadence with micro-pauses between phrases
+          var phrasePause = Math.sin(t * 2.1) > 0.86 ? 0.18 : 1.0;
+          targetOpen = (0.14 + 0.56 * Math.abs(Math.sin(t * 9.4) * Math.cos(t * 4.1))) * phrasePause;
+          targetSpread = 0.94 + Math.sin(t * 6.5) * 0.14;
+          targetRound = Math.max(0, Math.cos(t * 4.6) * 0.42);
         } else {
-          targetOpen *= 0.92;
+          targetOpen *= 0.88;
         }
       } else {
-        targetOpen = 0.02;
+        targetOpen = 0.0;
         targetSpread = 1.0;
         targetRound = 0;
       }
 
-      curOpen += (targetOpen - curOpen) * 0.42;
+      // Fast attack on open vowels, smooth natural release on closures
+      var openRate = targetOpen > curOpen ? 0.48 : 0.30;
+      curOpen += (targetOpen - curOpen) * openRate;
       curSpread += (targetSpread - curSpread) * 0.28;
       curRound += (targetRound - curRound) * 0.28;
       updateBars(curOpen);
@@ -227,55 +254,101 @@
         ctx.clearRect(0, 0, 1024, 576);
         ctx.drawImage(img, 0, 0, 1024, 576);
 
-        // 1. Real-time Lip & Jaw Movement on the 1024x576 Studio Portrait
-        if (currentState === "speaking" || curOpen > 0.04) {
-          var drop = curOpen * 8.5;
-          var rx = 21 * (curSpread * (1 - curRound * 0.22));
-          var ry = Math.max(1.2, drop * 0.62);
+        // 1. Continuous Bilinear Jaw & Lip Deformation on the 1024x576 Studio Portrait
+        var signedDrop = 0;
+        if (currentState === "speaking" || curOpen > 0.03) {
+          signedDrop = curOpen < 0.09
+            ? -((0.09 - curOpen) / 0.09) * 2.8 // Bilabial (M/B/P) gentle closure
+            : Math.min(8.8, (curOpen - 0.07) * 9.6); // Smooth vowel jaw drop
+        }
 
-          if (curOpen > 0.10) {
-            // Soft feathered dark inner mouth cavity
-            ctx.save();
-            var cavY = anchor.mouthY + 1.5 + drop * 0.28;
-            var grad = ctx.createRadialGradient(anchor.mouthX, cavY, 1, anchor.mouthX, cavY, rx + 4);
-            grad.addColorStop(0, "rgba(42, 10, 18, " + Math.min(0.88, 0.35 + curOpen * 0.55).toFixed(2) + ")");
-            grad.addColorStop(0.75, "rgba(58, 16, 26, " + Math.min(0.6, curOpen * 0.45).toFixed(2) + ")");
-            grad.addColorStop(1, "rgba(58, 16, 26, 0)");
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.ellipse(anchor.mouthX, cavY, rx, ry + 2.2, anchor.mouthTilt, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
+        if (srcPixels && warpImgData && outCtx && (Math.abs(signedDrop) > 0.18 || curRound > 0.15)) {
+          var dst = warpImgData.data;
+          var tilt = anchor.mouthTilt || 0;
+          var hScale = curRound * 0.14 - (curSpread - 1) * 0.08;
+          var cavHalfW = 24 * (1 - curRound * 0.22);
+          var maxW = WARP_W - 2;
+          var maxH = WARP_H - 2;
 
-            // Warp real lower lip + chin pixels downward in tapered strips for seamless organic motion
-            if (mouthCtx) {
-              mouthCtx.clearRect(0, 0, 110, 68);
-              mouthCtx.drawImage(img, anchor.mouthBoxX, anchor.mouthY, 110, 56, 0, 0, 110, 56);
-              var slices = 10;
-              var sliceH = 44 / slices;
-              for (var s = 0; s < slices; s++) {
-                var progress = s / (slices - 1);
-                var weight = Math.cos(progress * Math.PI * 0.5);
-                var dy = drop * weight;
-                ctx.save();
-                ctx.beginPath();
-                ctx.ellipse(anchor.mouthX, (anchor.mouthY + 3) + s * sliceH + dy, 35 - progress * 4, sliceH * 1.3, anchor.mouthTilt, 0, Math.PI * 2);
-                ctx.clip();
-                ctx.drawImage(mouthBuf, 0, s * sliceH, 110, sliceH + 2, anchor.mouthBoxX, anchor.mouthY + s * sliceH + dy, 110, sliceH + 2);
-                ctx.restore();
+          for (var py = 0; py < WARP_H; py++) {
+            var rowOff = py * WARP_W;
+            for (var px = 0; px < WARP_W; px++) {
+              var outIdx = (rowOff + px) * 4;
+              var dx = px - MX;
+              var dy = (py - MY) - dx * tilt;
+
+              var nx = dx / 46;
+              var ny = dy < 0 ? (dy / 11) : (dy / 54);
+              var r2 = nx * nx + ny * ny;
+
+              if (r2 >= 1 || dy <= -11) {
+                dst[outIdx] = srcPixels[outIdx];
+                dst[outIdx + 1] = srcPixels[outIdx + 1];
+                dst[outIdx + 2] = srcPixels[outIdx + 2];
+                dst[outIdx + 3] = 255;
+                continue;
               }
+
+              var r = Math.sqrt(r2);
+              var env = Math.cos(r * 1.5707963);
+              env = env * env;
+
+              var dispY = 0;
+              if (dy > -3) {
+                var ramp = dy >= 6 ? 1 : (dy + 3) / 9;
+                ramp = ramp * ramp * (3 - 2 * ramp);
+                dispY = signedDrop * env * ramp;
+              }
+
+              var cornerMask = Math.exp(-(dy * dy) / 220) * env;
+              var dispX = -dx * hScale * cornerMask;
+
+              var sx = px - dispX;
+              var sy = py - dispY;
+              if (sx < 0) sx = 0; else if (sx > maxW) sx = maxW;
+              if (sy < 0) sy = 0; else if (sy > maxH) sy = maxH;
+
+              var ix = sx | 0;
+              var iy = sy | 0;
+              var fx = sx - ix;
+              var fy = sy - iy;
+              var p00 = (iy * WARP_W + ix) * 4;
+              var p10 = p00 + 4;
+              var p01 = p00 + WARP_W * 4;
+              var p11 = p01 + 4;
+              var w00 = (1 - fx) * (1 - fy);
+              var w10 = fx * (1 - fy);
+              var w01 = (1 - fx) * fy;
+              var w11 = fx * fy;
+
+              var rr = srcPixels[p00] * w00 + srcPixels[p10] * w10 + srcPixels[p01] * w01 + srcPixels[p11] * w11;
+              var gg = srcPixels[p00 + 1] * w00 + srcPixels[p10 + 1] * w10 + srcPixels[p01 + 1] * w01 + srcPixels[p11 + 1] * w11;
+              var bb = srcPixels[p00 + 2] * w00 + srcPixels[p10 + 2] * w10 + srcPixels[p01 + 2] * w01 + srcPixels[p11 + 2] * w11;
+
+              // Subtle oral cavity depth strictly in the newly opened gap below upper teeth
+              if (signedDrop > 0.9 && dy > 1.0 && sy < MY + 1.5) {
+                var cavX = dx / cavHalfW;
+                if (cavX > -1 && cavX < 1) {
+                  var edgeFade = 1 - cavX * cavX;
+                  var topFade = Math.min(1, (dy - 1.0) / 2.2);
+                  var gapFade = Math.min(1, (MY + 1.5 - sy) / 2.8);
+                  var openFade = Math.min(0.92, signedDrop / 3.8);
+                  var tCav = edgeFade * topFade * gapFade * openFade;
+                  rr = rr + (38 - rr) * tCav;
+                  gg = gg + (12 - gg) * tCav;
+                  bb = bb + (18 - bb) * tCav;
+                }
+              }
+
+              dst[outIdx] = rr;
+              dst[outIdx + 1] = gg;
+              dst[outIdx + 2] = bb;
+              dst[outIdx + 3] = 255;
             }
-          } else {
-            // Bilabial lip closure (M/B/P)
-            ctx.save();
-            ctx.globalAlpha = 0.72;
-            ctx.beginPath();
-            ctx.ellipse(anchor.mouthX, anchor.mouthY, 26, 5.5, anchor.mouthTilt, 0, Math.PI * 2);
-            ctx.clip();
-            ctx.drawImage(img, anchor.mouthSpanX, anchor.upperLipY, anchor.mouthSpanW, 8, anchor.mouthSpanX, anchor.mouthY - 4.5, anchor.mouthSpanW, 8);
-            ctx.drawImage(img, anchor.mouthSpanX, anchor.lowerLipY, anchor.mouthSpanW, 9, anchor.mouthSpanX, anchor.mouthY - 0.5, anchor.mouthSpanW, 9);
-            ctx.restore();
           }
+
+          outCtx.putImageData(warpImgData, 0, 0);
+          ctx.drawImage(outBuf, patchX, patchY);
         }
 
         // 2. Natural Eye Blinking (sampled skin lid over portrait eye coordinates)

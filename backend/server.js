@@ -1864,6 +1864,16 @@ Rules:
         if (Number.isFinite(Number(body && body.remainingSeconds))) {
           session.remainingSeconds = Math.max(0, Number(body.remainingSeconds));
         }
+        if (body && body.terminatedByProctor) {
+          session.terminatedByProctor = true;
+          session.terminationReason = String(body.terminationReason || 'Session ended due to switching away from the interview page or opening another website.').slice(0, 240);
+          if (!Array.isArray(session.integrityEvents)) session.integrityEvents = [];
+          session.integrityEvents.push({
+            type: 'proctor_navigation_termination',
+            detail: session.terminationReason,
+            timestamp: new Date().toISOString()
+          });
+        }
         let providerCleanupWarning = '';
         try {
           await stopLiveAvatarSession(session);

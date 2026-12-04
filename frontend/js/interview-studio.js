@@ -27,6 +27,9 @@
     holdAutoCommit: false,
     integrityCount: 0,
     integrityWarningActive: false,
+    proctorArmedAt: 0,
+    blurCheckTimer: null,
+    terminationReason: "",
     useLiveAvatarVideo: false,
     useRealtimeWebRTC: false,
     pendingTurnPayload: null,
@@ -71,6 +74,26 @@
     if (studioState._onPageHide) {
       window.removeEventListener("pagehide", studioState._onPageHide);
       studioState._onPageHide = null;
+    }
+    if (studioState._onWindowBlur) {
+      window.removeEventListener("blur", studioState._onWindowBlur);
+      studioState._onWindowBlur = null;
+    }
+    if (studioState._onWindowFocus) {
+      window.removeEventListener("focus", studioState._onWindowFocus);
+      studioState._onWindowFocus = null;
+    }
+    if (studioState._onHashChange) {
+      window.removeEventListener("hashchange", studioState._onHashChange);
+      studioState._onHashChange = null;
+    }
+    if (studioState._onNavLinkClick) {
+      document.removeEventListener("click", studioState._onNavLinkClick, true);
+      studioState._onNavLinkClick = null;
+    }
+    if (studioState.blurCheckTimer) {
+      clearTimeout(studioState.blurCheckTimer);
+      studioState.blurCheckTimer = null;
     }
     if (studioState._onOnline) {
       window.removeEventListener("online", studioState._onOnline);
@@ -580,14 +603,53 @@
 
     studioState._onVisibility = function () {
       if (!studioState.isStarted || studioState.isEnded) return;
-      if (document.hidden && studioState.config.autoPauseOnTabSwitch && !studioState.isPaused) {
+      if (document.hidden && Date.now() >= studioState.proctorArmedAt) {
         studioState.integrityCount += 1;
         studioState.integrityWarningActive = true;
-        pauseInterview(true, {
-          type: "tab_hidden",
-          detail: "Interview tab became hidden while session was active."
-        });
+        terminateForNavigation("Session ended automatically: switched tabs or opened another website/application during the active interview.");
       }
+    };
+
+    studioState._onWindowBlur = function () {
+      if (!studioState.isStarted || studioState.isEnded) return;
+      if (Date.now() < studioState.proctorArmedAt) return;
+      if (studioState.blurCheckTimer) clearTimeout(studioState.blurCheckTimer);
+      studioState.blurCheckTimer = setTimeout(function () {
+        studioState.blurCheckTimer = null;
+        if (!studioState.isStarted || studioState.isEnded) return;
+        if (document.hidden || !document.hasFocus()) {
+          studioState.integrityCount += 1;
+          studioState.integrityWarningActive = true;
+          terminateForNavigation("Session ended automatically: opened another window, website, or external app during the active interview.");
+        }
+      }, 400);
+    };
+
+    studioState._onWindowFocus = function () {
+      if (studioState.blurCheckTimer) {
+        clearTimeout(studioState.blurCheckTimer);
+        studioState.blurCheckTimer = null;
+      }
+    };
+
+    studioState._onHashChange = function () {
+      if (!studioState.isStarted || studioState.isEnded) return;
+      var h = String(location.hash || "");
+      if (h !== "#interviews" && h.indexOf("#interviews?") !== 0) {
+        try { history.replaceState(null, "", "#interviews"); } catch (e) {}
+        terminateForNavigation("Session ended automatically: attempted to open another page (" + (h || "#home") + ") while the interview was active.");
+      }
+    };
+
+    studioState._onNavLinkClick = function (e) {
+      if (!studioState.isStarted || studioState.isEnded) return;
+      var link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!link) return;
+      var href = String(link.getAttribute("href") || "");
+      if (!href || href === "#" || href === "#interviews" || href.indexOf("#interviews?") === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      terminateForNavigation("Session ended automatically: attempted to navigate to another page or external link during the active interview.");
     };
 
     studioState._onFullscreen = function () {
@@ -604,14 +666,33 @@
 
     studioState._onBeforeUnload = function (e) {
       if (studioState.isStarted && !studioState.isEnded) {
-        cleanup();
         e.preventDefault();
-        e.returnValue = "";
+        e.returnValue = "An active interview is in progress. Leaving or opening another website will end this session.";
       }
     };
 
     studioState._onPageHide = function () {
-      if (studioState.isStarted && !studioState.isEnded) cleanup();
+      if (studioState.isStarted && !studioState.isEnded) {
+        var sid = studioState.session && studioState.session.id;
+        var rem = studioState.secondsRemaining;
+        studioState.isEnded = true;
+        cleanup(false);
+        if (sid) {
+          try {
+            fetch("/api/interview/sessions/" + encodeURIComponent(sid) + "/end", {
+              method: "POST",
+              credentials: "same-origin",
+              keepalive: true,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                remainingSeconds: rem,
+                terminatedByProctor: true,
+                terminationReason: "Session ended automatically: opened another website or left the interview page."
+              })
+            }).catch(function () {});
+          } catch (err) {}
+        }
+      }
     };
 
     studioState._onOffline = function () {
@@ -624,6 +705,10 @@
     };
 
     document.addEventListener("visibilitychange", studioState._onVisibility);
+    window.addEventListener("blur", studioState._onWindowBlur);
+    window.addEventListener("focus", studioState._onWindowFocus);
+    window.addEventListener("hashchange", studioState._onHashChange);
+    document.addEventListener("click", studioState._onNavLinkClick, true);
     document.addEventListener("fullscreenchange", studioState._onFullscreen);
     window.addEventListener("beforeunload", studioState._onBeforeUnload);
     window.addEventListener("pagehide", studioState._onPageHide);
@@ -1109,9 +1194,18 @@
       });
   }
 
-  function endInterview() {
+  function terminateForNavigation(reason) {
+    if (!studioState.session || !studioState.isStarted || studioState.isEnded) return;
+    var msg = reason || "Session ended automatically: opening other websites or pages is not allowed during an active interview.";
+    studioState.terminationReason = msg;
+    notify("🚫 " + msg);
+    endInterview(msg);
+  }
+
+  function endInterview(terminationReason) {
     if (!studioState.session || studioState.isEnded) return;
     studioState.isEnded = true;
+    var reasonText = terminationReason || studioState.terminationReason || "";
     var sessionId = studioState.session.id;
     var remaining = studioState.secondsRemaining;
 
@@ -1121,8 +1215,9 @@
     if (stage) {
       stage.innerHTML =
         '<div class="scorecard-card fade-up">' +
-          '<div class="ic" style="font-size:2.2rem">📊</div>' +
-          '<h3>Compiling Your Interview Report...</h3>' +
+          '<div class="ic" style="font-size:2.2rem">' + (reasonText ? '🚫' : '📊') + '</div>' +
+          '<h3>' + (reasonText ? 'Interview Session Ended (Tab / Page Lock)' : 'Compiling Your Interview Report...') + '</h3>' +
+          (reasonText ? '<p style="color:#ff6b8a;font-weight:600;margin-top:8px">' + esc(reasonText) + '</p>' : '') +
           '<p style="color:var(--mut);margin-top:6px">Camera, microphone, and speech synthesis have been stopped and released. Building your personalized practice roadmap...</p>' +
         '</div>';
     }
@@ -1130,7 +1225,11 @@
     fetch("/api/interview/sessions/" + encodeURIComponent(sessionId) + "/end", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ remainingSeconds: remaining })
+      body: JSON.stringify({
+        remainingSeconds: remaining,
+        terminatedByProctor: Boolean(reasonText),
+        terminationReason: reasonText
+      })
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -1152,6 +1251,8 @@
     studioState.isStarted = true;
     studioState.isPaused = false;
     studioState.isEnded = false;
+    studioState.terminationReason = "";
+    studioState.proctorArmedAt = Date.now() + 900;
     setupIntegrityMonitoring();
 
     var permModal = $("studio-permission-card");
@@ -1316,6 +1417,10 @@
             '<p id="studio-integrity-msg">Tab visibility changed during the interview.</p>' +
           '</div>' +
           '<button type="button" class="btn" id="btn-integrity-resume">Resume Interview ▶</button>' +
+        '</div>' +
+
+        '<div class="studio-proctor-strip" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;margin-bottom:12px;border-radius:10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.28);font-size:0.8rem;color:var(--txt)">' +
+          '<span>🔒 <b>Strict Interview Lock Active:</b> Do not open other websites, tabs, or ASPIREX pages while the interview is running — doing so will automatically end your session.</span>' +
         '</div>' +
 
         '<div class="studio-grid">' +
@@ -1752,8 +1857,16 @@
         '</div>'
       : '';
 
+    var proctorBannerHtml = (report.terminatedByProctor || report.terminationReason)
+      ? '<div style="margin-bottom:18px;padding:12px 16px;border-radius:12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;text-align:left">' +
+          '<b>🚫 Session Ended Automatically (Proctoring Lock)</b>' +
+          '<p style="margin:4px 0 0;font-size:0.86rem;color:var(--txt)">' + esc(report.terminationReason || "Opening another website, tab, or page during an active interview is not permitted.") + '</p>' +
+        '</div>'
+      : '';
+
     stage.innerHTML =
       '<div class="scorecard-card fade-up" style="text-align:left">' +
+        proctorBannerHtml +
         '<div style="text-align:center;margin-bottom:24px">' +
           '<span class="chip">Interview Complete · Camera &amp; Mic Released</span>' +
           '<h2 style="margin-top:10px">Comprehensive Interview Analytics &amp; Report</h2>' +
@@ -2003,6 +2116,10 @@
   window.AspirexInterviewStudio = {
     enterRoom: enterRoom,
     cleanup: cleanup,
+    isSessionActive: function () {
+      return Boolean(studioState.session && studioState.isStarted && !studioState.isEnded);
+    },
+    terminateForNavigation: terminateForNavigation,
     renderSavedReport: function (containerEl, report) {
       renderReport(report, null, containerEl);
     }

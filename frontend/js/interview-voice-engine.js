@@ -480,8 +480,9 @@
             var chunkSettled = false;
             var lastBoundaryAt = 0;
             var fallbackCharTimer = null;
-            var estMsPerChar = Math.max(38, Math.round(62 / (utter.rate || 1)));
+            var estMsPerChar = Math.max(36, Math.round(64 / (utter.rate || 1)));
             var simPos = 0;
+            var wordEndPos = 0;
             var maxChunkMs = Math.max(4500, Math.round((chunk.text.length * 95) / (utter.rate || 1)) + 3000);
 
             function settleChunk() {
@@ -519,27 +520,37 @@
                   clearInterval(fallbackCharTimer);
                   return;
                 }
-                if (Date.now() - lastBoundaryAt > 210 && simPos < chunk.text.length) {
-                  var ch = chunk.text[simPos];
-                  simPos += 2;
-                  if (avatarCtrl) avatarCtrl.pulseSyllable(/[aeiou]/i.test(ch) ? 0.78 : 0.45, ch);
+                // Articulate multi-syllable characters inside current word between onboundary events, or full text if silent
+                var withinWord = wordEndPos > 0 && simPos < wordEndPos;
+                var noBoundaryFallback = Date.now() - lastBoundaryAt > 180 && simPos < chunk.text.length;
+                if (withinWord || noBoundaryFallback) {
+                  var ch = chunk.text[simPos] || "a";
+                  simPos += withinWord ? 1 : 2;
+                  if (/[,.;!?]/.test(ch)) {
+                    if (avatarCtrl) avatarCtrl.pulseSyllable(0.15, "m");
+                  } else if (/[a-z]/i.test(ch)) {
+                    var isVowel = /[aeiou]/i.test(ch);
+                    if (avatarCtrl) avatarCtrl.pulseSyllable(isVowel ? 0.86 : 0.44, ch);
+                  }
                   if (callbacks.onSpeechProgress) {
                     callbacks.onSpeechProgress(chunk.offset + Math.min(chunk.text.length - 1, simPos), 2, fullText);
                   }
                 }
-              }, estMsPerChar * 2);
+              }, Math.max(58, Math.round(68 / (utter.rate || 1))));
             };
 
             chunkUtter.onboundary = function (evt) {
               if (myGen !== speechGenId || chunkSettled) return;
               lastBoundaryAt = Date.now();
               var localIdx = evt.charIndex || 0;
-              var chLen = evt.charLength || 2;
-              simPos = localIdx;
+              var wordTail = chunk.text.slice(localIdx).match(/^\S+/);
+              var chLen = evt.charLength || (wordTail ? wordTail[0].length : 3);
+              simPos = localIdx + 1;
+              wordEndPos = Math.min(chunk.text.length, localIdx + Math.max(2, chLen));
               var ch = chunk.text.slice(localIdx, localIdx + chLen);
               var vowelMatch = ch.match(/[aeiou]/i);
               var visemeChar = vowelMatch ? vowelMatch[0] : (ch[0] || "a");
-              if (avatarCtrl) avatarCtrl.pulseSyllable(vowelMatch ? 0.85 : 0.5, visemeChar);
+              if (avatarCtrl) avatarCtrl.pulseSyllable(vowelMatch ? 0.88 : 0.52, visemeChar);
               if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(chunk.offset + localIdx, chLen, fullText);
             };
 

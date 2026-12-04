@@ -368,6 +368,12 @@
     }
 
     cur = tabs.indexOf(route) < 0 ? "home" : route;
+    if (cur !== "interviews" && window.AspirexInterviewStudio && window.AspirexInterviewStudio.isSessionActive && window.AspirexInterviewStudio.isSessionActive()) {
+      var targetTab = cur;
+      cur = "interviews";
+      try { history.replaceState(null, "", location.pathname + "#interviews"); } catch (e) {}
+      window.AspirexInterviewStudio.terminateForNavigation("Session ended automatically: attempted to open another page (" + targetTab + ") during an active interview.");
+    }
     window._currentTab = cur;
 
     if (new URLSearchParams(location.search).get("reset") && authReady) {

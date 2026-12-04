@@ -1743,6 +1743,8 @@ function finalizeSessionReport(session, db) {
     practiceRoadmap,
     predictions,
     integrityEvents: session.integrityEvents,
+    terminatedByProctor: Boolean(session.terminatedByProctor),
+    terminationReason: session.terminationReason || "",
     generatedAt: new Date().toISOString()
   };
 
