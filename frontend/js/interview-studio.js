@@ -1000,16 +1000,27 @@
     var sendBtn = $("btn-send-typed");
     if (sendBtn) sendBtn.disabled = true;
 
+    var turnController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var turnTimeoutId = turnController
+      ? setTimeout(function () {
+          try { turnController.abort(); } catch (e) {}
+        }, 20000)
+      : null;
+
     fetch("/api/interview/sessions/" + encodeURIComponent(studioState.session.id) + "/turn", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: turnController ? turnController.signal : undefined,
       body: JSON.stringify({
         transcript: text,
         code: isCodingQuestion ? codeText : "",
         remainingSeconds: studioState.secondsRemaining
       })
     })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (r) {
+        if (turnTimeoutId) clearTimeout(turnTimeoutId);
+        return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+      })
       .then(function (res) {
         studioState.isProcessingTurn = false;
         if (sendBtn) sendBtn.disabled = false;
@@ -1044,6 +1055,7 @@
         speakInterviewerLine(res.data.spokenText);
       })
       .catch(function () {
+        if (turnTimeoutId) clearTimeout(turnTimeoutId);
         studioState.isProcessingTurn = false;
         if (sendBtn) sendBtn.disabled = false;
         updateStudioStatus("Connection Issue", "warning");
@@ -1249,6 +1261,9 @@
 
   function requestMediaAndStart(choice) {
     studioState.mediaChoice = choice;
+    if (studioState.voiceEngine && studioState.voiceEngine.unlockAudio) {
+      studioState.voiceEngine.unlockAudio();
+    }
     var permError = $("studio-permission-error");
     if (permError) permError.style.display = "none";
 

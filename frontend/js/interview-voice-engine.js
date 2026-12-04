@@ -37,6 +37,11 @@
     var recognitionLang = "en-US";
     var speechProgressRaf = null;
     var voiceMode = "voice"; // 'voice' | 'hybrid' | 'text'
+    var activeUtterances = [];
+    var chunkWatchdogTimer = null;
+    var speechKeepAliveTimer = null;
+    var resumeListenTimer = null;
+    var speechStartDelayTimer = null;
 
     var LANG_MAP = {
       en: "en-US",
@@ -161,7 +166,7 @@
           : Math.max(noiseFloor * 2.4, 0.03);
 
         var activeSpeech = false;
-        if (isMicEnabled && !isPaused) {
+        if (isMicEnabled && !isPaused && !isAISpeaking) {
           if (rms > threshold) {
             if (!speechStartAt) speechStartAt = Date.now();
             var sustainedMs = Date.now() - speechStartAt;
@@ -169,12 +174,6 @@
               activeSpeech = true;
               lastVoiceAt = Date.now();
               clearResponseTimeout();
-
-              // Intentional barge-in while AI is speaking
-              if (isAISpeaking && sustainedMs >= 320 && !bargeInTriggered) {
-                bargeInTriggered = true;
-                handleBargeIn();
-              }
             }
           } else {
             speechStartAt = 0;
@@ -231,8 +230,7 @@
         };
 
         recognition.onresult = function (event) {
-          if (isPaused || !isMicEnabled) return;
-          // If candidate speaks clearly via SR while AI is speaking, trigger barge-in
+          if (isPaused || !isMicEnabled || isAISpeaking) return;
           var chunkInterim = "";
           var chunkFinal = "";
           for (var i = event.resultIndex; i < event.results.length; i++) {
@@ -240,11 +238,6 @@
             if (event.results[i].isFinal) chunkFinal += t + " ";
             else chunkInterim += t;
           }
-          var totalHeard = (chunkFinal + chunkInterim).trim();
-          if (isAISpeaking && totalHeard.split(/\s+/).length >= 2) {
-            handleBargeIn();
-          }
-          if (isAISpeaking) return;
 
           if (chunkFinal) finalBuffer = (finalBuffer + " " + chunkFinal).replace(/\s+/g, " ").trim();
           interimBuffer = chunkInterim.trim();
@@ -309,9 +302,30 @@
       recognitionActive = false;
     }
 
+    function clearSpeechTimers() {
+      if (chunkWatchdogTimer) {
+        clearTimeout(chunkWatchdogTimer);
+        chunkWatchdogTimer = null;
+      }
+      if (speechKeepAliveTimer) {
+        clearInterval(speechKeepAliveTimer);
+        speechKeepAliveTimer = null;
+      }
+      if (resumeListenTimer) {
+        clearTimeout(resumeListenTimer);
+        resumeListenTimer = null;
+      }
+      if (speechStartDelayTimer) {
+        clearTimeout(speechStartDelayTimer);
+        speechStartDelayTimer = null;
+      }
+    }
+
     function stopAISpeech(bargeIn) {
       speechGenId += 1;
       isAISpeaking = false;
+      clearSpeechTimers();
+      activeUtterances = [];
       if (speechProgressRaf) {
         cancelAnimationFrame(speechProgressRaf);
         speechProgressRaf = null;
@@ -349,19 +363,29 @@
       settings = settings || {};
       var avatarCtrl = callbacks.avatarCtrl;
 
+      // Pause recognition while AI speaks so speaker audio cannot echo back
+      shouldKeepListening = false;
+      pauseRecognitionOnly();
+
       if (avatarCtrl) avatarCtrl.setState("thinking");
 
       function finish() {
         if (myGen !== speechGenId || isDisposed) return;
+        clearSpeechTimers();
+        activeUtterances = [];
         isAISpeaking = false;
         if (avatarCtrl) {
           avatarCtrl.stopAnalyserSync();
           avatarCtrl.setState(isPaused ? "paused" : "listening");
         }
         if (!isPaused && isMicEnabled && voiceMode !== "text") {
-          shouldKeepListening = true;
-          startRecognition();
-          scheduleResponseTimeout();
+          resumeListenTimer = setTimeout(function () {
+            resumeListenTimer = null;
+            if (myGen !== speechGenId || isDisposed || isPaused || !isMicEnabled || isAISpeaking || voiceMode === "text") return;
+            shouldKeepListening = true;
+            startRecognition();
+            scheduleResponseTimeout();
+          }, 280);
         }
         if (onComplete) onComplete();
       }
@@ -374,6 +398,7 @@
         }
         try {
           window.speechSynthesis.cancel();
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
           var utter = new SpeechSynthesisUtterance(String(text));
           var gender = settings.interviewerGender === "male" || settings.interviewerVoiceId === "Puck" ? "male" : "female";
           utter.rate = Math.min(1.2, Math.max(0.8, Number(settings.speakingSpeed) || 1));
@@ -423,7 +448,21 @@
           var started = false;
           var idx = 0;
 
+          speechKeepAliveTimer = setInterval(function () {
+            if (myGen !== speechGenId || isDisposed) {
+              clearSpeechTimers();
+              return;
+            }
+            try {
+              if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+            } catch (e) {}
+          }, 3000);
+
           function speakNextChunk() {
+            if (chunkWatchdogTimer) {
+              clearTimeout(chunkWatchdogTimer);
+              chunkWatchdogTimer = null;
+            }
             if (myGen !== speechGenId || isDisposed) return;
             if (idx >= chunks.length) {
               if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(fullText.length, 0, fullText);
@@ -436,14 +475,39 @@
             chunkUtter.pitch = utter.pitch;
             chunkUtter.lang = utter.lang || "en-US";
             if (chosen) chunkUtter.voice = chosen;
+            activeUtterances.push(chunkUtter);
 
+            var chunkSettled = false;
             var lastBoundaryAt = 0;
             var fallbackCharTimer = null;
             var estMsPerChar = Math.max(38, Math.round(62 / (utter.rate || 1)));
             var simPos = 0;
+            var maxChunkMs = Math.max(4500, Math.round((chunk.text.length * 95) / (utter.rate || 1)) + 3000);
+
+            function settleChunk() {
+              if (chunkSettled) return;
+              chunkSettled = true;
+              if (fallbackCharTimer) {
+                clearInterval(fallbackCharTimer);
+                fallbackCharTimer = null;
+              }
+              if (chunkWatchdogTimer) {
+                clearTimeout(chunkWatchdogTimer);
+                chunkWatchdogTimer = null;
+              }
+              if (!started) {
+                started = true;
+                if (callbacks.onSpeechStart) callbacks.onSpeechStart(fullText);
+              }
+              var uPos = activeUtterances.indexOf(chunkUtter);
+              if (uPos !== -1) activeUtterances.splice(uPos, 1);
+              if (myGen === speechGenId && !isDisposed) {
+                speakNextChunk();
+              }
+            }
 
             chunkUtter.onstart = function () {
-              if (myGen !== speechGenId) return;
+              if (myGen !== speechGenId || chunkSettled) return;
               isAISpeaking = true;
               if (avatarCtrl) avatarCtrl.setState("speaking");
               if (!started) {
@@ -451,7 +515,7 @@
                 if (callbacks.onSpeechStart) callbacks.onSpeechStart(fullText);
               }
               fallbackCharTimer = setInterval(function () {
-                if (myGen !== speechGenId || isDisposed || !isAISpeaking) {
+                if (myGen !== speechGenId || isDisposed || !isAISpeaking || chunkSettled) {
                   clearInterval(fallbackCharTimer);
                   return;
                 }
@@ -467,7 +531,7 @@
             };
 
             chunkUtter.onboundary = function (evt) {
-              if (myGen !== speechGenId) return;
+              if (myGen !== speechGenId || chunkSettled) return;
               lastBoundaryAt = Date.now();
               var localIdx = evt.charIndex || 0;
               var chLen = evt.charLength || 2;
@@ -479,19 +543,28 @@
               if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(chunk.offset + localIdx, chLen, fullText);
             };
 
-            chunkUtter.onend = function () {
-              if (fallbackCharTimer) clearInterval(fallbackCharTimer);
-              speakNextChunk();
-            };
-            chunkUtter.onerror = function () {
-              if (fallbackCharTimer) clearInterval(fallbackCharTimer);
-              speakNextChunk();
-            };
+            chunkUtter.onend = settleChunk;
+            chunkUtter.onerror = settleChunk;
 
+            chunkWatchdogTimer = setTimeout(function () {
+              if (!chunkSettled && myGen === speechGenId && !isDisposed) {
+                try { window.speechSynthesis.cancel(); } catch (e) {}
+                settleChunk();
+              }
+            }, maxChunkMs);
+
+            if (!started) {
+              isAISpeaking = true;
+              if (avatarCtrl) avatarCtrl.setState("speaking");
+            }
             window.speechSynthesis.speak(chunkUtter);
           }
 
-          speakNextChunk();
+          speechStartDelayTimer = setTimeout(function () {
+            speechStartDelayTimer = null;
+            if (myGen !== speechGenId || isDisposed) return;
+            speakNextChunk();
+          }, 70);
         } catch (e) {
           finish();
         }
@@ -776,11 +849,31 @@
       if (voiceMode === "text") pauseRecognitionOnly();
     }
 
+    function unlockAudio() {
+      try {
+        playbackAudioCtx = getAudioCtx(playbackAudioCtx);
+        if (playbackAudioCtx && playbackAudioCtx.state === "suspended") {
+          playbackAudioCtx.resume();
+        }
+      } catch (e) {}
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.getVoices();
+          var silent = new SpeechSynthesisUtterance(" ");
+          silent.volume = 0;
+          silent.rate = 10;
+          window.speechSynthesis.speak(silent);
+        } catch (e) {}
+      }
+    }
+
     function cleanupAll() {
       isDisposed = true;
       shouldKeepListening = false;
       clearEndOfTurnTimer();
       clearResponseTimeout();
+      clearSpeechTimers();
+      activeUtterances = [];
       stopAISpeech(false);
       stopRecognition();
 
@@ -852,6 +945,7 @@
       getStream: function () { return mediaStream; },
       speakText: speakText,
       stopAISpeech: stopAISpeech,
+      unlockAudio: unlockAudio,
       startListening: function () {
         shouldKeepListening = true;
         return startRecognition();
