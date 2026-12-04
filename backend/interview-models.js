@@ -211,6 +211,7 @@ function recordInterviewReport(db, session, report) {
     suggestedImprovedAnswers: Array.isArray(report.suggestedImprovedAnswers) ? report.suggestedImprovedAnswers : [],
     recommendedLearningTopics: Array.isArray(report.recommendedLearningTopics) ? report.recommendedLearningTopics : [],
     practiceRoadmap: report.practiceRoadmap || null,
+    predictions: report.predictions || null,
     durationUsedSec: Number(report.durationUsedSec || 0),
     generatedAt: report.generatedAt || new Date().toISOString()
   };

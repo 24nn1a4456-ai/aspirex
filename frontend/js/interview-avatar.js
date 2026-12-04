@@ -21,10 +21,8 @@
       : '<path d="M52 104 C44 54 68 28 110 28 C152 28 176 54 168 104 L173 168 C160 176 146 174 140 162 L144 108 C144 74 130 56 110 56 C90 56 76 74 76 108 L80 162 C74 174 60 176 47 168 Z" fill="url(#' + uid + '-hair)"/>';
 
     var hairFront = isMale
-      ? '<path d="M64 82 C66 47 89 35 114 36 C138 37 153 50 156 80 C143 66 130 61 113 64 C96 67 79 68 64 82 Z" fill="url(#' + uid + '-hair)"/>' +
-        '<path d="M84 48 Q112 40 140 54" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2" stroke-linecap="round"/>'
-      : '<path d="M60 84 C64 46 87 34 112 35 C138 35 156 50 160 84 C146 66 128 58 110 64 C93 58 74 66 60 84 Z" fill="url(#' + uid + '-hair)"/>' +
-        '<path d="M76 50 Q110 38 144 54" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2" stroke-linecap="round"/>';
+      ? '<path d="M64 82 C66 47 89 35 114 36 C138 37 153 50 156 80 C143 66 130 61 113 64 C96 67 79 68 64 82 Z" fill="url(#' + uid + '-hair)"/>'
+      : '<path d="M60 84 C64 46 87 34 112 35 C138 35 156 50 160 84 C146 66 128 58 110 64 C93 58 74 66 60 84 Z" fill="url(#' + uid + '-hair)"/>';
 
     var faceContour = isMale
       ? '<path d="M70 86 C70 57 86 48 110 48 C134 48 150 57 150 86 L147 118 C145 135 130 151 110 152 C90 151 75 135 73 118 Z" fill="url(#' + uid + '-skin)"/>'
@@ -33,88 +31,526 @@
     var collarTie = isMale
       ? '<path d="M36 220 C42 172 74 162 110 162 C146 162 178 172 184 220 Z" fill="url(#' + uid + '-suit)"/>' +
         '<path d="M84 162 L110 198 L136 162 L127 220 L93 220 Z" fill="#f8fafc"/>' +
-        '<path d="M104 176 L116 176 L114 220 L106 220 Z" fill="#6d28d9"/>' +
-        '<path d="M84 162 L98 206 L110 198 Z" fill="#e2e8f0"/><path d="M136 162 L122 206 L110 198 Z" fill="#e2e8f0"/>'
+        '<path d="M104 176 L116 176 L114 220 L106 220 Z" fill="#6d28d9"/>'
       : '<path d="M36 220 C44 173 74 163 110 163 C146 163 176 173 184 220 Z" fill="url(#' + uid + '-suit)"/>' +
-        '<path d="M84 163 L110 202 L136 163 L126 220 L94 220 Z" fill="#faf5ff"/>' +
-        '<path d="M82 163 L98 214 L110 202 Z" fill="#4c1d95" opacity="0.45"/><path d="M138 163 L122 214 L110 202 Z" fill="#4c1d95" opacity="0.45"/>';
-
-    var beardOrBlush = isMale
-      ? '<path d="M74 114 Q110 158 146 114 Q142 141 110 148 Q78 141 74 114 Z" fill="rgba(56, 38, 46, 0.22)"/>'
-      : '<ellipse cx="83" cy="113" rx="9" ry="5" fill="rgba(225, 110, 130, 0.16)"/><ellipse cx="137" cy="113" rx="9" ry="5" fill="rgba(225, 110, 130, 0.16)"/>';
-
-    var lashes = isMale
-      ? ''
-      : '<path d="M79 92 Q90 86 101 92" fill="none" stroke="#1f162b" stroke-width="2.1" stroke-linecap="round"/>' +
-        '<path d="M119 92 Q130 86 141 92" fill="none" stroke="#1f162b" stroke-width="2.1" stroke-linecap="round"/>';
+        '<path d="M84 163 L110 202 L136 163 L126 220 L94 220 Z" fill="#faf5ff"/>';
 
     return (
       '<svg class="aspirex-avatar-svg" viewBox="0 0 220 220" role="img" aria-label="' + (isMale ? "Alex Morgan, Male AI Interviewer" : "Jordan Lee, Female AI Interviewer") + '" xmlns="http://www.w3.org/2000/svg">' +
         '<defs>' +
           '<radialGradient id="' + uid + '-bg" cx="50%" cy="40%" r="65%">' +
-            '<stop offset="0%" stop-color="#3b2673"/>' +
-            '<stop offset="65%" stop-color="#1e163d"/>' +
-            '<stop offset="100%" stop-color="#130e29"/>' +
+            '<stop offset="0%" stop-color="#3b2673"/><stop offset="100%" stop-color="#130e29"/>' +
           '</radialGradient>' +
           '<linearGradient id="' + uid + '-skin" x1="0%" y1="0%" x2="0%" y2="100%">' +
-            '<stop offset="0%" stop-color="' + skinTop + '"/>' +
-            '<stop offset="60%" stop-color="' + skinMid + '"/>' +
-            '<stop offset="100%" stop-color="' + skinShade + '"/>' +
+            '<stop offset="0%" stop-color="' + skinTop + '"/><stop offset="60%" stop-color="' + skinMid + '"/><stop offset="100%" stop-color="' + skinShade + '"/>' +
           '</linearGradient>' +
           '<linearGradient id="' + uid + '-hair" x1="0%" y1="0%" x2="100%" y2="100%">' +
-            '<stop offset="0%" stop-color="' + hairB + '"/>' +
-            '<stop offset="100%" stop-color="' + hairA + '"/>' +
+            '<stop offset="0%" stop-color="' + hairB + '"/><stop offset="100%" stop-color="' + hairA + '"/>' +
           '</linearGradient>' +
           '<linearGradient id="' + uid + '-suit" x1="0%" y1="0%" x2="0%" y2="100%">' +
-            '<stop offset="0%" stop-color="' + suitA + '"/>' +
-            '<stop offset="100%" stop-color="' + suitB + '"/>' +
+            '<stop offset="0%" stop-color="' + suitA + '"/><stop offset="100%" stop-color="' + suitB + '"/>' +
           '</linearGradient>' +
           '<clipPath id="' + uid + '-clip"><circle cx="110" cy="110" r="104"/></clipPath>' +
         '</defs>' +
         '<circle cx="110" cy="110" r="106" fill="url(#' + uid + '-bg)"/>' +
         '<g clip-path="url(#' + uid + '-clip)">' +
-          '<g class="avatar-torso">' +
-            '<rect x="94" y="138" width="32" height="36" rx="12" fill="' + skinShade + '"/>' +
-            '<path d="M94 144 Q110 154 126 144 L126 155 Q110 163 94 155 Z" fill="rgba(120,62,48,0.22)"/>' +
-            collarTie +
-          '</g>' +
+          '<g class="avatar-torso"><rect x="94" y="138" width="32" height="36" rx="12" fill="' + skinShade + '"/>' + collarTie + '</g>' +
           '<g class="avatar-head">' +
-            hairBack +
-            '<ellipse cx="69" cy="104" rx="6.5" ry="11" fill="' + skinShade + '"/>' +
-            '<ellipse cx="151" cy="104" rx="6.5" ry="11" fill="' + skinShade + '"/>' +
-            faceContour +
-            beardOrBlush +
-            hairFront +
-            '<g class="avatar-brows">' +
-              '<path class="brow-left" d="M78 82 Q90 77 101 81" fill="none" stroke="#2d2038" stroke-width="3.2" stroke-linecap="round"/>' +
-              '<path class="brow-right" d="M119 81 Q130 77 142 82" fill="none" stroke="#2d2038" stroke-width="3.2" stroke-linecap="round"/>' +
-            '</g>' +
-            '<g class="avatar-eyes">' +
-              '<ellipse cx="90" cy="95" rx="9.5" ry="6.2" fill="#ffffff"/>' +
-              '<ellipse cx="130" cy="95" rx="9.5" ry="6.2" fill="#ffffff"/>' +
-              '<g class="avatar-irises">' +
-                '<circle cx="90" cy="95" r="4.6" fill="#3a2c4f"/>' +
-                '<circle cx="130" cy="95" r="4.6" fill="#3a2c4f"/>' +
-                '<circle cx="90" cy="95" r="2.3" fill="#140d1f"/>' +
-                '<circle cx="130" cy="95" r="2.3" fill="#140d1f"/>' +
-                '<circle cx="91.8" cy="93.2" r="1.4" fill="#ffffff"/>' +
-                '<circle cx="131.8" cy="93.2" r="1.4" fill="#ffffff"/>' +
-              '</g>' +
-              lashes +
-            '</g>' +
-            '<path d="M110 96 L108 112 Q110 115 114 112" fill="none" stroke="rgba(145, 86, 65, 0.45)" stroke-width="2" stroke-linecap="round"/>' +
+            hairBack + faceContour + hairFront +
+            '<g class="avatar-brows"><path d="M78 82 Q90 77 101 81" fill="none" stroke="#2d2038" stroke-width="3.2" stroke-linecap="round"/><path d="M119 81 Q130 77 142 82" fill="none" stroke="#2d2038" stroke-width="3.2" stroke-linecap="round"/></g>' +
+            '<g class="avatar-eyes"><ellipse cx="90" cy="95" rx="9.5" ry="6.2" fill="#fff"/><ellipse cx="130" cy="95" rx="9.5" ry="6.2" fill="#fff"/>' +
+            '<g class="avatar-irises"><circle cx="90" cy="95" r="4.5" fill="#3a2c4f"/><circle cx="130" cy="95" r="4.5" fill="#3a2c4f"/><circle cx="90" cy="95" r="2.2" fill="#140d1f"/><circle cx="130" cy="95" r="2.2" fill="#140d1f"/></g></g>' +
             '<g class="avatar-mouth-group">' +
               '<ellipse class="avatar-mouth-cavity" cx="110" cy="126.5" rx="10" ry="1.2" fill="#4f1726"/>' +
               '<path class="avatar-teeth" d="M101 124.5 Q110 125.5 119 124.5 L118 127 Q110 128 102 127 Z" fill="#f8fafc" opacity="0"/>' +
               '<ellipse class="avatar-tongue" cx="110" cy="130" rx="5.5" ry="2.2" fill="#d96b7c" opacity="0"/>' +
-              '<path class="avatar-lip-upper" d="M96 125.5 Q104 123 110 124.5 Q116 123 124 125.5 Q116 126.8 110 126.5 Q104 126.8 96 125.5 Z" fill="' + lipColor + '"/>' +
-              '<path class="avatar-lip-lower" d="M97 126 Q110 130.5 123 126 Q116 132 110 132 Q104 132 97 126 Z" fill="' + lipShade + '"/>' +
+              '<path class="avatar-lip-upper" d="M96 125.5 Q110 124.5 124 125.5 Q110 126.5 96 125.5 Z" fill="' + lipColor + '"/>' +
+              '<path class="avatar-lip-lower" d="M97 126 Q110 130.5 123 126 Q110 132 97 126 Z" fill="' + lipShade + '"/>' +
             '</g>' +
           '</g>' +
         '</g>' +
         '<circle cx="110" cy="110" r="105" fill="none" stroke="rgba(167, 139, 250, 0.55)" stroke-width="2.5"/>' +
       '</svg>'
     );
+  }
+
+  function mapCharToViseme(ch) {
+    var c = String(ch || "").toLowerCase();
+    if (!c) return { open: 0.45, spread: 1.0, round: 0.1 };
+    if ("a".indexOf(c) >= 0) return { open: 0.88, spread: 1.04, round: 0.15 };
+    if ("e".indexOf(c) >= 0) return { open: 0.56, spread: 1.18, round: 0.0 };
+    if ("i".indexOf(c) >= 0) return { open: 0.42, spread: 1.22, round: 0.0 };
+    if ("o".indexOf(c) >= 0) return { open: 0.72, spread: 0.78, round: 0.85 };
+    if ("uw".indexOf(c) >= 0) return { open: 0.48, spread: 0.72, round: 0.95 };
+    if ("mbp".indexOf(c) >= 0) return { open: 0.04, spread: 0.96, round: 0.05 };
+    if ("fv".indexOf(c) >= 0) return { open: 0.16, spread: 1.06, round: 0.0 };
+    if ("sztdnlr".indexOf(c) >= 0) return { open: 0.28, spread: 1.08, round: 0.08 };
+    return { open: 0.52, spread: 1.0, round: 0.12 };
+  }
+
+  function createThreeAvatar(canvasEl, stage, gender, personality, name, statusText, bars) {
+    var THREE = window.THREE;
+    if (!THREE || !canvasEl) return null;
+
+    var renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: canvasEl, alpha: true, antialias: true, powerPreference: "high-performance" });
+    } catch (e) {
+      return null;
+    }
+
+    var isMale = gender === "male";
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    var scene = new THREE.Scene();
+    var camera = new THREE.PerspectiveCamera(34, 16 / 10, 0.1, 50);
+    camera.position.set(0, 0.28, 3.65);
+
+    // Studio 3-point lighting
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.8));
+
+    var keyLight = new THREE.DirectionalLight(0xfff5eb, 1.15);
+    keyLight.position.set(2.2, 2.8, 3.4);
+    scene.add(keyLight);
+
+    var fillLight = new THREE.DirectionalLight(0xa5b4fc, 0.55);
+    fillLight.position.set(-2.5, 1.2, 2.2);
+    scene.add(fillLight);
+
+    var rimLight = new THREE.PointLight(0x8b5cf6, 1.35, 12);
+    rimLight.position.set(-1.6, 1.4, -1.8);
+    scene.add(rimLight);
+
+    var accentLight = new THREE.PointLight(0x06b6d4, 0.95, 10);
+    accentLight.position.set(1.8, -0.5, 1.5);
+    scene.add(accentLight);
+
+    // Subtle studio halo ring behind avatar
+    var haloMat = new THREE.MeshBasicMaterial({
+      color: 0x7c5cff,
+      transparent: true,
+      opacity: 0.22
+    });
+    var haloRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.028, 12, 64), haloMat);
+    haloRing.position.set(0, 0.28, -0.95);
+    scene.add(haloRing);
+
+    var root = new THREE.Group();
+    scene.add(root);
+
+    function mat(color, roughness, metalness) {
+      return new THREE.MeshStandardMaterial({
+        color: color,
+        roughness: roughness == null ? 0.55 : roughness,
+        metalness: metalness == null ? 0.05 : metalness
+      });
+    }
+
+    var skinMat = mat(isMale ? 0xe5b193 : 0xf0bfa6, 0.58, 0.02);
+    var skinShadowMat = mat(isMale ? 0xd29778 : 0xdda286, 0.62, 0.02);
+    var suitMat = mat(isMale ? 0x1e2547 : 0x331f5c, 0.68, 0.12);
+    var lapelMat = mat(isMale ? 0x141933 : 0x241445, 0.62, 0.14);
+    var shirtMat = mat(0xf8fafc, 0.5, 0.02);
+    var tieMat = mat(isMale ? 0x7c3aed : 0xa855f7, 0.45, 0.18);
+    var hairMat = mat(isMale ? 0x1f1928 : 0x261a2d, 0.72, 0.08);
+    var lipMat = mat(isMale ? 0xa8585d : 0xc04f6b, 0.36, 0.04);
+    var cavityMat = new THREE.MeshBasicMaterial({ color: 0x360d18 });
+    var teethMat = mat(0xf8fafc, 0.25, 0.05);
+    var tongueMat = mat(0xd46377, 0.5, 0.02);
+    var eyeWhiteMat = mat(0xffffff, 0.18, 0.02);
+    var irisMat = mat(isMale ? 0x2d436e : 0x452d63, 0.22, 0.1);
+    var pupilMat = new THREE.MeshBasicMaterial({ color: 0x0b0a14 });
+    var browMat = mat(0x211829, 0.75, 0.05);
+
+    // Torso / Shoulders
+    var torso = new THREE.Group();
+    torso.position.set(0, -0.92, 0);
+    root.add(torso);
+
+    var shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.86, 1.05, 28), suitMat);
+    shoulders.scale.set(1.22, 1.0, 0.64);
+    torso.add(shoulders);
+
+    var shirtV = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.68, 16), shirtMat);
+    shirtV.rotation.x = Math.PI;
+    shirtV.position.set(0, 0.26, 0.36);
+    shirtV.scale.set(1.0, 1.0, 0.38);
+    torso.add(shirtV);
+
+    if (isMale) {
+      var tie = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.48, 0.05), tieMat);
+      tie.position.set(0, 0.18, 0.46);
+      torso.add(tie);
+      var tieKnot = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 12), tieMat);
+      tieKnot.position.set(0, 0.43, 0.46);
+      torso.add(tieKnot);
+    } else {
+      var necklace = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.016, 10, 28, Math.PI), mat(0xe2e8f0, 0.2, 0.6));
+      necklace.rotation.z = Math.PI;
+      necklace.rotation.x = 0.35;
+      necklace.position.set(0, 0.48, 0.31);
+      torso.add(necklace);
+    }
+
+    [-1, 1].forEach(function (side) {
+      var lapel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.08), lapelMat);
+      lapel.position.set(side * 0.24, 0.26, 0.44);
+      lapel.rotation.z = side * -0.28;
+      lapel.rotation.y = side * 0.2;
+      torso.add(lapel);
+    });
+
+    // Neck
+    var neck = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.21, 0.45, 20), skinShadowMat);
+    neck.position.set(0, -0.3, 0.02);
+    root.add(neck);
+
+    // Head Group
+    var head = new THREE.Group();
+    head.position.set(0, 0.38, 0);
+    root.add(head);
+
+    var cranium = new THREE.Mesh(new THREE.SphereGeometry(0.55, 36, 32), skinMat);
+    cranium.scale.set(isMale ? 0.94 : 0.9, 1.12, 0.98);
+    head.add(cranium);
+
+    // Ears
+    [-1, 1].forEach(function (side) {
+      var ear = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 16), skinShadowMat);
+      ear.scale.set(0.45, 1.0, 0.72);
+      ear.position.set(side * 0.51, -0.02, -0.03);
+      head.add(ear);
+    });
+
+    // Hair
+    if (isMale) {
+      var hairTopM = new THREE.Mesh(new THREE.SphereGeometry(0.57, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+      hairTopM.scale.set(0.96, 1.05, 1.02);
+      hairTopM.position.set(0, 0.07, -0.03);
+      hairTopM.rotation.x = -0.18;
+      head.add(hairTopM);
+
+      var quiff = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 16), hairMat);
+      quiff.scale.set(1.35, 0.52, 0.85);
+      quiff.position.set(0.05, 0.52, 0.22);
+      quiff.rotation.z = -0.14;
+      head.add(quiff);
+    } else {
+      var hairCrownF = new THREE.Mesh(new THREE.SphereGeometry(0.585, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
+      hairCrownF.scale.set(0.95, 1.08, 1.03);
+      hairCrownF.position.set(0, 0.06, -0.04);
+      hairCrownF.rotation.x = -0.12;
+      head.add(hairCrownF);
+
+      var hairBackF = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 0.98, 24, 1, true, Math.PI * 0.65, Math.PI * 1.7), hairMat);
+      hairBackF.position.set(0, -0.3, -0.12);
+      hairBackF.material.side = THREE.DoubleSide;
+      head.add(hairBackF);
+
+      [-1, 1].forEach(function (side) {
+        var sideLock = new THREE.Mesh(new THREE.SphereGeometry(0.19, 18, 18), hairMat);
+        sideLock.scale.set(0.65, 2.35, 0.95);
+        sideLock.position.set(side * 0.45, -0.18, 0.07);
+        sideLock.rotation.z = side * 0.1;
+        head.add(sideLock);
+      });
+    }
+
+    // Nose
+    var nose = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.19, 14), skinShadowMat);
+    nose.position.set(0, -0.02, 0.54);
+    nose.rotation.x = 0.25;
+    nose.scale.set(0.85, 1.0, 0.85);
+    head.add(nose);
+
+    // Eyes + Eyelids
+    var irises = [];
+    var eyelids = [];
+    [-1, 1].forEach(function (side) {
+      var eyeGroup = new THREE.Group();
+      eyeGroup.position.set(side * 0.195, 0.11, 0.465);
+
+      var sclera = new THREE.Mesh(new THREE.SphereGeometry(0.078, 20, 16), eyeWhiteMat);
+      sclera.scale.set(1.12, 0.82, 0.68);
+      eyeGroup.add(sclera);
+
+      var irisGroup = new THREE.Group();
+      irisGroup.position.set(0, 0, 0.042);
+      var iris = new THREE.Mesh(new THREE.SphereGeometry(0.039, 16, 16), irisMat);
+      iris.scale.set(1, 1, 0.45);
+      irisGroup.add(iris);
+      var pupil = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 12), pupilMat);
+      pupil.position.z = 0.013;
+      pupil.scale.set(1, 1, 0.4);
+      irisGroup.add(pupil);
+      var catchLight = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), eyeWhiteMat);
+      catchLight.position.set(0.012, 0.012, 0.018);
+      irisGroup.add(catchLight);
+      eyeGroup.add(irisGroup);
+      irises.push(irisGroup);
+
+      var lid = new THREE.Mesh(new THREE.SphereGeometry(0.082, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), skinShadowMat);
+      lid.scale.set(1.15, 0.88, 0.72);
+      lid.rotation.x = -0.85;
+      eyeGroup.add(lid);
+      eyelids.push(lid);
+
+      head.add(eyeGroup);
+    });
+
+    // Eyebrows
+    var brows = [];
+    [-1, 1].forEach(function (side) {
+      var brow = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.028, 0.032), browMat);
+      brow.position.set(side * 0.195, 0.225, 0.505);
+      brow.rotation.z = side * -0.06;
+      head.add(brow);
+      brows.push(brow);
+    });
+
+    // ── Articulated 3D Mouth & Jaw Rig for Lip Movement ──
+    var mouthAnchor = new THREE.Group();
+    mouthAnchor.position.set(0, -0.23, 0.475);
+    head.add(mouthAnchor);
+
+    var mouthCavity = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), cavityMat);
+    mouthCavity.scale.set(1.15, 0.25, 0.55);
+    mouthCavity.position.set(0, -0.01, -0.01);
+    mouthAnchor.add(mouthCavity);
+
+    var upperTeeth = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.028, 0.04), teethMat);
+    upperTeeth.position.set(0, 0.014, 0.025);
+    mouthAnchor.add(upperTeeth);
+
+    var upperLip = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.022, 10, 24, Math.PI), lipMat);
+    upperLip.position.set(0, 0.008, 0.042);
+    upperLip.scale.set(1.22, 0.42, 0.8);
+    mouthAnchor.add(upperLip);
+
+    var jawGroup = new THREE.Group();
+    jawGroup.position.set(0, -0.012, 0);
+    mouthAnchor.add(jawGroup);
+
+    var lowerTeeth = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.022, 0.035), teethMat);
+    lowerTeeth.position.set(0, -0.018, 0.022);
+    jawGroup.add(lowerTeeth);
+
+    var tongue = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 10), tongueMat);
+    tongue.scale.set(1.1, 0.36, 0.9);
+    tongue.position.set(0, -0.024, 0.012);
+    jawGroup.add(tongue);
+
+    var lowerLip = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.024, 10, 24, Math.PI), lipMat);
+    lowerLip.rotation.z = Math.PI;
+    lowerLip.position.set(0, -0.006, 0.042);
+    lowerLip.scale.set(1.16, 0.46, 0.85);
+    jawGroup.add(lowerLip);
+
+    // Chin contour attached to jaw so lower face moves slightly with speech
+    var chin = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), skinMat);
+    chin.scale.set(1.05, 0.68, 0.85);
+    chin.position.set(0, -0.12, -0.08);
+    jawGroup.add(chin);
+
+    function resize() {
+      var w = Math.max(180, stage.clientWidth || 320);
+      var h = Math.max(160, stage.clientHeight || 220);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    resize();
+
+    var resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (resizeObs) resizeObs.observe(stage);
+
+    var currentState = "listening";
+    var destroyed = false;
+    var rafId = null;
+    var activeAnalyser = null;
+    var timeSamples = null;
+    var freqSamples = null;
+
+    var targetOpen = 0;
+    var targetSpread = 1;
+    var targetRound = 0;
+    var curOpen = 0;
+    var curSpread = 1;
+    var curRound = 0;
+    var lastSyllablePulseAt = 0;
+    var blinkAmt = 0;
+    var nextBlinkAt = Date.now() + 2500;
+
+    function updateMouthRig(openAmt, spreadAmt, roundAmt) {
+      var o = Math.max(0, Math.min(1, openAmt));
+      var w = Math.max(0.7, Math.min(1.25, spreadAmt || 1));
+      var r = Math.max(0, Math.min(1, roundAmt || 0));
+
+      var widthFactor = w * (1 - r * 0.28);
+      jawGroup.position.y = -0.012 - o * 0.088;
+      jawGroup.rotation.x = o * 0.18;
+
+      upperLip.position.y = 0.008 + o * 0.018;
+      upperLip.scale.set(1.22 * widthFactor, 0.42 + o * 0.16, 0.8 + r * 0.45);
+      lowerLip.scale.set(1.16 * widthFactor, 0.46 + o * 0.22, 0.85 + r * 0.45);
+
+      mouthCavity.scale.set(1.12 * widthFactor, 0.22 + o * 0.92, 0.55);
+      mouthCavity.position.y = -0.01 - o * 0.032;
+
+      upperTeeth.visible = o > 0.12;
+      lowerTeeth.visible = o > 0.22;
+      tongue.visible = o > 0.34;
+
+      if (bars && bars.length) {
+        for (var i = 0; i < bars.length; i++) {
+          var factor = 0.45 + 0.55 * Math.sin(Date.now() * 0.016 + i * 0.9);
+          bars[i].style.height = (currentState === "speaking" ? Math.round(5 + o * 18 * factor) : 4) + "px";
+        }
+      }
+    }
+
+    function tick() {
+      if (destroyed) return;
+      var now = Date.now();
+      var t = now * 0.001;
+
+      if (activeAnalyser && currentState === "speaking") {
+        if (!timeSamples || timeSamples.length !== activeAnalyser.fftSize) {
+          timeSamples = new Float32Array(activeAnalyser.fftSize);
+          freqSamples = new Uint8Array(activeAnalyser.frequencyBinCount);
+        }
+        activeAnalyser.getFloatTimeDomainData(timeSamples);
+        activeAnalyser.getByteFrequencyData(freqSamples);
+        var sumSq = 0;
+        for (var i = 0; i < timeSamples.length; i++) sumSq += timeSamples[i] * timeSamples[i];
+        var rms = Math.sqrt(sumSq / timeSamples.length);
+
+        var lowBand = 0;
+        var midBand = 0;
+        var half = Math.min(24, freqSamples.length);
+        for (var j = 1; j < half; j++) {
+          if (j < 8) lowBand += freqSamples[j];
+          else midBand += freqSamples[j];
+        }
+
+        targetOpen = Math.min(1, rms * 6.4);
+        targetSpread = 0.92 + Math.min(0.28, Math.max(-0.18, (midBand - lowBand * 0.45) / 1350));
+        targetRound = Math.max(0, Math.min(0.85, (lowBand - midBand * 0.6) / 950));
+      } else if (currentState === "speaking") {
+        // Keep natural conversational cadence even between sparse speechSynthesis boundary events
+        if (now - lastSyllablePulseAt > 170) {
+          var cadence = 0.32 + 0.42 * Math.abs(Math.sin(t * 11.5) * Math.cos(t * 4.3));
+          targetOpen = cadence;
+          targetSpread = 0.94 + Math.sin(t * 7.2) * 0.12;
+          targetRound = Math.max(0, Math.cos(t * 5.1) * 0.4);
+        } else {
+          targetOpen *= 0.92;
+        }
+      } else {
+        targetOpen = 0.02;
+        targetSpread = personality === "friendly" ? 1.07 : 1.0;
+        targetRound = 0;
+      }
+
+      // Smooth spring-damped interpolation for natural lip movement
+      curOpen += (targetOpen - curOpen) * 0.38;
+      curSpread += (targetSpread - curSpread) * 0.25;
+      curRound += (targetRound - curRound) * 0.25;
+      updateMouthRig(curOpen, curSpread, curRound);
+
+      // Blinking animation
+      if (now >= nextBlinkAt) {
+        blinkAmt = 1;
+        nextBlinkAt = now + 2600 + Math.random() * 3200;
+      }
+      blinkAmt = Math.max(0, blinkAmt - 0.14);
+      var lidAngle = -0.85 + blinkAmt * 0.92;
+      for (var b = 0; b < eyelids.length; b++) {
+        eyelids[b].rotation.x = lidAngle;
+      }
+
+      // Head, gaze & brow expressiveness
+      if (currentState === "speaking") {
+        head.rotation.y = Math.sin(t * 1.15) * 0.07;
+        head.rotation.x = Math.sin(t * 2.1) * 0.035 - curOpen * 0.04;
+        head.rotation.z = Math.sin(t * 0.85) * 0.025;
+        haloMat.color.setHex(0x8b5cf6);
+        haloMat.opacity = 0.34 + curOpen * 0.24;
+      } else if (currentState === "thinking") {
+        head.rotation.y = -0.11 + Math.sin(t * 0.8) * 0.03;
+        head.rotation.x = -0.05;
+        head.rotation.z = 0.04;
+        for (var k = 0; k < irises.length; k++) irises[k].position.set(0.015, 0.012, 0.042);
+        haloMat.color.setHex(0xf59e0b);
+        haloMat.opacity = 0.28 + Math.sin(t * 3) * 0.08;
+      } else if (currentState === "paused") {
+        head.rotation.y = 0;
+        head.rotation.x = 0.04;
+        head.rotation.z = 0;
+        haloMat.color.setHex(0xef4444);
+        haloMat.opacity = 0.16;
+      } else {
+        head.rotation.y = Math.sin(t * 0.55) * 0.035;
+        head.rotation.x = Math.sin(t * 1.0) * 0.02;
+        head.rotation.z = 0;
+        for (var m = 0; m < irises.length; m++) irises[m].position.set(0, 0, 0.042);
+        haloMat.color.setHex(0x10b981);
+        haloMat.opacity = 0.22;
+      }
+
+      var browBaseY = personality === "friendly" ? 0.236 : (personality === "strict-corporate" ? 0.214 : 0.225);
+      var browLift = currentState === "speaking" ? curOpen * 0.018 : (currentState === "thinking" ? 0.012 : 0);
+      brows[0].position.y = browBaseY + browLift;
+      brows[1].position.y = browBaseY + browLift;
+
+      // Subtle breathing
+      root.position.y = Math.sin(t * 1.4) * 0.018;
+
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(tick);
+    }
+    rafId = requestAnimationFrame(tick);
+
+    return {
+      setState: function (nextState) {
+        currentState = nextState || "listening";
+        if (currentState !== "speaking") {
+          targetOpen = 0.02;
+        }
+      },
+      setPersonality: function (nextP) {
+        personality = nextP;
+      },
+      startAnalyserSync: function (analyserNode) {
+        activeAnalyser = analyserNode || null;
+      },
+      stopAnalyserSync: function () {
+        activeAnalyser = null;
+        targetOpen = 0.02;
+      },
+      pulseSyllable: function (intensity, charHint) {
+        var v = mapCharToViseme(charHint);
+        var scale = Math.max(0.25, Math.min(1.1, intensity || 0.72));
+        targetOpen = Math.min(1, v.open * scale);
+        targetSpread = v.spread;
+        targetRound = v.round;
+        lastSyllablePulseAt = Date.now();
+      },
+      destroy: function () {
+        destroyed = true;
+        activeAnalyser = null;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (resizeObs) resizeObs.disconnect();
+        scene.traverse(function (obj) {
+          if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach(function (m) { if (m.dispose) m.dispose(); });
+            else if (obj.material.dispose) obj.material.dispose();
+          }
+        });
+        try { renderer.dispose(); } catch (e) {}
+      }
+    };
   }
 
   function render(containerEl, opts) {
@@ -130,164 +566,90 @@
       : "professional";
     var size = opts.size || "large";
     var name = gender === "male" ? "Alex Morgan" : "Jordan Lee";
-    var roleTag = gender === "male" ? "Male AI Interviewer" : "Female AI Interviewer";
+    var roleTag = gender === "male" ? "Male 3D AI Interviewer" : "Female 3D AI Interviewer";
+
+    var use3D = size !== "small" && typeof window.THREE !== "undefined";
 
     containerEl.innerHTML =
       '<div class="aspirex-avatar-stage size-' + size + ' personality-' + personality + ' state-listening" data-gender="' + gender + '">' +
-        '<div class="avatar-halo"></div>' +
-        buildAvatarSvg(gender, personality) +
+        (use3D
+          ? '<canvas class="aspirex-3d-avatar-canvas" aria-label="' + name + ' 3D AI Interviewer"></canvas>'
+          : '<div class="avatar-halo"></div>' + buildAvatarSvg(gender, personality)) +
         '<div class="avatar-voice-bars" aria-hidden="true">' +
           '<span></span><span></span><span></span><span></span><span></span><span></span><span></span>' +
         '</div>' +
         (opts.showStatusPill !== false
-          ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · Ready</span></div>'
+          ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · 3D Ready</span></div>'
           : '') +
       '</div>';
 
     var stage = containerEl.querySelector(".aspirex-avatar-stage");
     stage.setAttribute("data-avatar-id", opts.avatarId || (gender === "male" ? "male-professional-v1" : "female-professional-v1"));
-    var head = stage.querySelector(".avatar-head");
-    var eyes = stage.querySelector(".avatar-eyes");
-    var irises = stage.querySelector(".avatar-irises");
-    var brows = stage.querySelector(".avatar-brows");
-    var cavity = stage.querySelector(".avatar-mouth-cavity");
-    var teeth = stage.querySelector(".avatar-teeth");
-    var tongue = stage.querySelector(".avatar-tongue");
-    var upperLip = stage.querySelector(".avatar-lip-upper");
-    var lowerLip = stage.querySelector(".avatar-lip-lower");
     var statusText = stage.querySelector(".avatar-status-text");
     var bars = stage.querySelectorAll(".avatar-voice-bars span");
 
+    var engine3d = null;
+    if (use3D) {
+      var canvasEl = stage.querySelector(".aspirex-3d-avatar-canvas");
+      engine3d = createThreeAvatar(canvasEl, stage, gender, personality, name, statusText, bars);
+      if (!engine3d) {
+        // Fallback cleanly to 2D SVG if WebGL context is unavailable
+        stage.innerHTML =
+          '<div class="avatar-halo"></div>' +
+          buildAvatarSvg(gender, personality) +
+          '<div class="avatar-voice-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+          (opts.showStatusPill !== false
+            ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · Ready</span></div>'
+            : '');
+        statusText = stage.querySelector(".avatar-status-text");
+        bars = stage.querySelectorAll(".avatar-voice-bars span");
+      }
+    }
+
     var currentState = "listening";
     var destroyed = false;
-    var blinkTimer = null;
     var rafId = null;
     var syllableLevel = 0;
-    var activeAnalyser = null;
-    var timeSamples = null;
-    var freqSamples = null;
 
-    function applyMouthShape(openAmt, widthSpread) {
-      var o = Math.max(0, Math.min(1, openAmt));
-      var w = Math.max(0.75, Math.min(1.25, widthSpread || 1));
+    // Lightweight 2D fallback loop if 3D is not active
+    if (!engine3d) {
+      var cavity = stage.querySelector(".avatar-mouth-cavity");
+      var teeth = stage.querySelector(".avatar-teeth");
+      var tongue = stage.querySelector(".avatar-tongue");
+      var upperLip = stage.querySelector(".avatar-lip-upper");
+      var lowerLip = stage.querySelector(".avatar-lip-lower");
 
-      if (cavity) {
-        cavity.setAttribute("ry", (1.2 + o * 7.8).toFixed(2));
-        cavity.setAttribute("rx", (8.5 * w + o * 2.4).toFixed(2));
-        cavity.setAttribute("cy", (126 + o * 2.2).toFixed(2));
-      }
-      if (teeth) {
-        teeth.setAttribute("opacity", o > 0.18 ? Math.min(0.95, (o - 0.12) * 1.4).toFixed(2) : "0");
-      }
-      if (tongue) {
-        tongue.setAttribute("opacity", o > 0.42 ? Math.min(0.85, (o - 0.35) * 1.4).toFixed(2) : "0");
-      }
-      if (upperLip) {
-        var uy = (125.5 - o * 1.6).toFixed(2);
-        upperLip.setAttribute("d", "M" + (110 - 14 * w).toFixed(1) + " " + uy + " Q104 " + (123 - o * 1.6).toFixed(1) + " 110 " + (124.5 - o * 1.6).toFixed(1) + " Q116 " + (123 - o * 1.6).toFixed(1) + " " + (110 + 14 * w).toFixed(1) + " " + uy + " Q116 " + (126.8 - o * 1.2).toFixed(1) + " 110 " + (126.5 - o * 1.2).toFixed(1) + " Q104 " + (126.8 - o * 1.2).toFixed(1) + " " + (110 - 14 * w).toFixed(1) + " " + uy + " Z");
-      }
-      if (lowerLip) {
-        var ly = (126 + o * 5.2).toFixed(2);
-        var smileLift = personality === "friendly" ? -1.4 : (personality === "strict-corporate" ? 0.8 : -0.3);
-        var cornerY = (126 + smileLift + o * 1.2).toFixed(2);
-        lowerLip.setAttribute("d", "M" + (110 - 13 * w).toFixed(1) + " " + cornerY + " Q110 " + (130.5 + o * 7.8).toFixed(1) + " " + (110 + 13 * w).toFixed(1) + " " + cornerY + " Q116 " + (132 + o * 8.2).toFixed(1) + " 110 " + (132 + o * 8.5).toFixed(1) + " Q104 " + (132 + o * 8.2).toFixed(1) + " " + (110 - 13 * w).toFixed(1) + " " + cornerY + " Z");
-      }
-
-      if (bars && bars.length) {
-        for (var i = 0; i < bars.length; i++) {
-          var factor = 0.45 + 0.55 * Math.sin(Date.now() * 0.015 + i * 0.9);
-          var h = currentState === "speaking" ? Math.round(5 + o * 18 * factor) : 4;
-          bars[i].style.height = h + "px";
+      function apply2DMouth(openAmt) {
+        var o = Math.max(0, Math.min(1, openAmt));
+        if (cavity) {
+          cavity.setAttribute("ry", (1.2 + o * 7.8).toFixed(2));
+          cavity.setAttribute("cy", (126 + o * 2.2).toFixed(2));
+        }
+        if (teeth) teeth.setAttribute("opacity", o > 0.18 ? "0.9" : "0");
+        if (tongue) tongue.setAttribute("opacity", o > 0.4 ? "0.8" : "0");
+        if (upperLip) upperLip.setAttribute("transform", "translate(0," + (-o * 1.5).toFixed(2) + ")");
+        if (lowerLip) lowerLip.setAttribute("transform", "translate(0," + (o * 4.5).toFixed(2) + ")");
+        if (bars && bars.length) {
+          for (var i = 0; i < bars.length; i++) {
+            var factor = 0.45 + 0.55 * Math.sin(Date.now() * 0.015 + i * 0.9);
+            bars[i].style.height = (currentState === "speaking" ? Math.round(5 + o * 18 * factor) : 4) + "px";
+          }
         }
       }
+
+      function tick2D() {
+        if (destroyed) return;
+        if (currentState === "speaking") {
+          syllableLevel = Math.max(syllableLevel * 0.87, 0.25 + 0.4 * Math.abs(Math.sin(Date.now() * 0.012)));
+          apply2DMouth(syllableLevel);
+        } else {
+          syllableLevel = 0;
+          apply2DMouth(0);
+        }
+        rafId = requestAnimationFrame(tick2D);
+      }
+      rafId = requestAnimationFrame(tick2D);
     }
-
-    function scheduleBlink() {
-      if (destroyed) return;
-      var nextMs = 2400 + Math.random() * 3200;
-      blinkTimer = setTimeout(function () {
-        if (destroyed || !eyes) return;
-        eyes.style.transition = "transform 0.08s ease-in-out";
-        eyes.style.transformOrigin = "110px 95px";
-        eyes.style.transform = "scaleY(0.12)";
-        setTimeout(function () {
-          if (destroyed || !eyes) return;
-          eyes.style.transform = "scaleY(1)";
-          scheduleBlink();
-        }, 125);
-      }, nextMs);
-    }
-    scheduleBlink();
-
-    function tickAnimation() {
-      if (destroyed) return;
-      var t = Date.now() * 0.001;
-
-      if (activeAnalyser && currentState === "speaking") {
-        if (!timeSamples || timeSamples.length !== activeAnalyser.fftSize) {
-          timeSamples = new Float32Array(activeAnalyser.fftSize);
-          freqSamples = new Uint8Array(activeAnalyser.frequencyBinCount);
-        }
-        activeAnalyser.getFloatTimeDomainData(timeSamples);
-        activeAnalyser.getByteFrequencyData(freqSamples);
-        var sumSq = 0;
-        for (var i = 0; i < timeSamples.length; i++) sumSq += timeSamples[i] * timeSamples[i];
-        var rms = Math.sqrt(sumSq / timeSamples.length);
-        var lowBand = 0;
-        var midBand = 0;
-        var half = Math.min(24, freqSamples.length);
-        for (var j = 1; j < half; j++) {
-          if (j < 8) lowBand += freqSamples[j];
-          else midBand += freqSamples[j];
-        }
-        var openAmt = Math.min(1, rms * 6.2);
-        var spread = 0.92 + Math.min(0.28, (midBand - lowBand * 0.4) / 1400);
-        applyMouthShape(openAmt, spread);
-
-        if (head) {
-          var nodY = Math.sin(t * 2.2) * 1.4 - openAmt * 1.8;
-          var tilt = Math.sin(t * 1.3) * 1.1;
-          head.style.transform = "translateY(" + nodY.toFixed(2) + "px) rotate(" + tilt.toFixed(2) + "deg)";
-          head.style.transformOrigin = "110px 150px";
-        }
-        if (brows) {
-          var browLift = personality === "friendly" ? -1.4 : (personality === "strict-corporate" ? 0.6 : -0.4);
-          brows.style.transform = "translateY(" + (browLift - openAmt * 1.8).toFixed(2) + "px)";
-        }
-      } else if (currentState === "speaking") {
-        // Browser speechSynthesis boundary-driven syllable envelope
-        syllableLevel *= 0.87;
-        var spreadSynth = 0.94 + Math.sin(t * 9) * 0.08;
-        applyMouthShape(syllableLevel, spreadSynth);
-        if (head) {
-          head.style.transform = "translateY(" + (Math.sin(t * 2.4) * 1.3).toFixed(2) + "px) rotate(" + (Math.sin(t * 1.5) * 1.0).toFixed(2) + "deg)";
-          head.style.transformOrigin = "110px 150px";
-        }
-      } else if (currentState === "thinking") {
-        applyMouthShape(0.03, 0.96);
-        if (head) {
-          head.style.transform = "translateY(-1px) rotate(" + (Math.sin(t * 0.9) * 1.6 - 1.2).toFixed(2) + "deg)";
-          head.style.transformOrigin = "110px 150px";
-        }
-        if (irises) irises.style.transform = "translate(1.8px, -1.5px)";
-        if (brows) brows.style.transform = "translateY(-1.5px)";
-      } else {
-        // Listening or paused: subtle breathing & attentive posture
-        applyMouthShape(0.02, personality === "friendly" ? 1.06 : 1.0);
-        if (head) {
-          head.style.transform = "translateY(" + (Math.sin(t * 1.2) * 1.0).toFixed(2) + "px) rotate(" + (Math.sin(t * 0.6) * 0.5).toFixed(2) + "deg)";
-          head.style.transformOrigin = "110px 150px";
-        }
-        if (irises) irises.style.transform = "translate(0px, 0px)";
-        if (brows) {
-          var restBrow = personality === "friendly" ? -0.8 : (personality === "strict-corporate" ? 1.0 : 0);
-          brows.style.transform = "translateY(" + restBrow + "px)";
-        }
-      }
-
-      rafId = requestAnimationFrame(tickAnimation);
-    }
-    rafId = requestAnimationFrame(tickAnimation);
 
     function setState(nextState) {
       currentState = nextState || "listening";
@@ -299,36 +661,34 @@
         else if (currentState === "paused") statusText.textContent = name + " · Paused";
         else statusText.textContent = name + " · Listening";
       }
-      if (currentState !== "speaking") {
-        syllableLevel = 0;
-      }
+      if (engine3d) engine3d.setState(currentState);
     }
 
     function setPersonality(nextP) {
       personality = ["professional", "friendly", "strict-corporate"].indexOf(nextP) >= 0 ? nextP : "professional";
       stage.classList.remove("personality-professional", "personality-friendly", "personality-strict-corporate");
       stage.classList.add("personality-" + personality);
+      if (engine3d) engine3d.setPersonality(personality);
     }
 
     function startAnalyserSync(analyserNode) {
-      activeAnalyser = analyserNode || null;
+      if (engine3d) engine3d.startAnalyserSync(analyserNode);
     }
 
     function stopAnalyserSync() {
-      activeAnalyser = null;
       syllableLevel = 0;
-      applyMouthShape(0, 1);
+      if (engine3d) engine3d.stopAnalyserSync();
     }
 
-    function pulseSyllable(intensity) {
+    function pulseSyllable(intensity, charHint) {
       syllableLevel = Math.max(syllableLevel, Math.min(0.95, intensity || 0.72));
+      if (engine3d) engine3d.pulseSyllable(intensity, charHint);
     }
 
     function destroy() {
       destroyed = true;
-      activeAnalyser = null;
-      if (blinkTimer) clearTimeout(blinkTimer);
       if (rafId) cancelAnimationFrame(rafId);
+      if (engine3d) engine3d.destroy();
       instances.delete(containerEl);
     }
 
@@ -336,6 +696,7 @@
       name: name,
       roleTag: roleTag,
       gender: gender,
+      is3D: Boolean(engine3d),
       setState: setState,
       setPersonality: setPersonality,
       startAnalyserSync: startAnalyserSync,

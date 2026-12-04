@@ -238,6 +238,26 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
   assert.ok(Array.isArray(report.suggestedImprovedAnswers) && report.suggestedImprovedAnswers.length >= 2);
   assert.ok(Array.isArray(report.recommendedLearningTopics));
   assert.ok(report.practiceRoadmap && Array.isArray(report.practiceRoadmap.phases) && report.practiceRoadmap.phases.length === 3);
+  assert.ok(report.predictions && Number.isFinite(report.predictions.hiringReadinessPct));
+  assert.ok(report.predictions.companyTierFit && Number.isFinite(report.predictions.companyTierFit.productAndFaangPct));
+  assert.ok(report.predictions.projectedNextScore100 >= report.overallScore100);
+
+  // Verify non-answers score significantly lower than substantive technical answers
+  const weakCreated = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'Technical',
+    role: 'Backend Engineer',
+    technology: 'Node.js',
+    difficulty: 'Medium',
+    durationMinutes: 10,
+    numQuestions: 2,
+    interviewerGender: 'female'
+  }, cookie);
+  const wsid = weakCreated.data.sessionId;
+  await requestJson('POST', `/api/interview/sessions/${wsid}/turn`, { transcript: 'Yes I am ready' }, cookie);
+  await requestJson('POST', `/api/interview/sessions/${wsid}/turn`, { transcript: 'I dont know the answer to this question' }, cookie);
+  const weakEnd = await requestJson('POST', `/api/interview/sessions/${wsid}/end`, {}, cookie);
+  assert.ok(weakEnd.data.report.overallScore100 < 40, `Expected weak non-answer score < 40, got ${weakEnd.data.report.overallScore100}`);
+  assert.ok(weakEnd.data.report.predictions.hiringReadinessPct < report.predictions.hiringReadinessPct);
 
   // Verify history endpoint includes this interview
   const histRes = await requestJson('GET', '/api/interviews/history', undefined, cookie);

@@ -3843,18 +3843,73 @@
       }).join("")
       : '<p style="color:var(--mut)">No mock tests taken yet. <a href="#mocktests" style="color:var(--b);font-weight:600">Take an Assessment ↗</a></p>';
 
+    var interviewsList = S.interviews || [];
+    var avgInterviewPct = interviewsCount
+      ? Math.round(interviewsList.reduce(function (s, it) { return s + Number(it.percentage || 0); }, 0) / interviewsCount)
+      : 0;
+    var bestInterviewPct = interviewsCount
+      ? Math.max.apply(null, interviewsList.map(function (it) { return Number(it.percentage || 0); }))
+      : 0;
+    var latestPred = interviewsCount && interviewsList[0]
+      ? (interviewsList[0].predictions || (interviewsList[0].report && interviewsList[0].report.predictions))
+      : null;
+
+    var avgDim = function (fn) {
+      if (!interviewsCount) return 0;
+      var vals = interviewsList.map(fn).filter(function (v) { return Number.isFinite(v) && v > 0; });
+      if (!vals.length) return 0;
+      return Math.round((vals.reduce(function (a, b) { return a + b; }, 0) / vals.length) * 10);
+    };
+    var dashCats = [
+      { label: "Technical Correctness", pct: avgDim(function (x) { return Number(x.technicalScore || 0); }) },
+      { label: "Conceptual Understanding", pct: avgDim(function (x) { return Number(x.conceptualScore || x.technicalScore || 0); }) },
+      { label: "Communication Clarity", pct: avgDim(function (x) { return Number(x.communicationScore || 0); }) },
+      { label: "Relevance", pct: avgDim(function (x) { return Number(x.relevanceScore || 0); }) },
+      { label: "Problem-Solving", pct: avgDim(function (x) { return Number(x.problemSolvingScore || 0); }) },
+      { label: "Completeness", pct: avgDim(function (x) { return Number(x.completenessScore || x.clarityScore || 0); }) }
+    ];
+
+    var dashAnalyticsHtml = interviewsCount
+      ? '<div class="dash-analytics-card card" style="grid-column:1 / -1">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">' +
+            '<div><h3 style="margin:0">📈 AI Interview Analytics &amp; Readiness Predictions</h3><small style="color:var(--mut)">Aggregated across ' + interviewsCount + ' completed session(s)</small></div>' +
+            (latestPred ? '<span class="chip">Latest Prediction: ' + latestPred.hiringReadinessPct + '% · ' + E(latestPred.readinessVerdict) + '</span>' : '') +
+          '</div>' +
+          '<div class="score-metrics" style="margin-bottom:16px">' +
+            '<div class="metric-box"><small>Average Score</small><div class="metric-val">' + avgInterviewPct + ' / 100</div></div>' +
+            '<div class="metric-box"><small>Best Score</small><div class="metric-val" style="color:var(--ok)">' + bestInterviewPct + ' / 100</div></div>' +
+            '<div class="metric-box"><small>Hiring Readiness</small><div class="metric-val" style="color:var(--a)">' + (latestPred ? latestPred.hiringReadinessPct + '%' : '-') + '</div></div>' +
+            '<div class="metric-box"><small>Projected Next Score</small><div class="metric-val">' + (latestPred ? latestPred.projectedNextScore100 + ' / 100' : '-') + '</div></div>' +
+          '</div>' +
+          '<div class="dash-analytics-grid">' +
+            '<div class="analytics-chart-card"><h4>Score Trajectory Across Sessions</h4><canvas id="dash-interview-trend-canvas" width="460" height="170" style="width:100%;height:170px"></canvas></div>' +
+            '<div class="analytics-chart-card"><h4>Average 6-Category Skill Profile</h4>' +
+              dashCats.map(function (c) {
+                return '<div style="margin-bottom:8px"><div class="rubric-label"><span>' + E(c.label) + '</span><b>' + c.pct + '%</b></div><div class="rubric-bar"><i style="width:' + Math.min(100, c.pct) + '%"></i></div></div>';
+              }).join("") +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      : '';
+
     var interviewHistoryHtml = interviewsCount
-      ? S.interviews.slice(0, 6).map(function (item) {
+      ? S.interviews.slice(0, 8).map(function (item, idx) {
+        var pred = item.predictions || (item.report && item.report.predictions);
         return (
           '<div style="padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--bg) 60%,transparent);border:1px solid var(--bd);margin-bottom:8px">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-          '<b>' + E(item.track || item.role) + " · " + E(item.role || "") + '</b>' +
+          '<div><b>' + E(item.track || item.role) + " · " + E(item.role || "") + '</b>' +
+          (pred ? ' <span class="tech-tag" style="font-size:0.72rem;margin-left:6px">Readiness: ' + pred.hiringReadinessPct + '%</span>' : '') + '</div>' +
+          '<div style="display:flex;align-items:center;gap:8px">' +
           '<span style="color:var(--b);font-weight:700">' + item.score + "/10 (" + item.percentage + "%)</span>" +
+          (item.report ? '<button type="button" class="icon-btn btn-dash-view-report" data-idx="' + idx + '" style="font-size:0.78rem;padding:4px 10px">📊 View Analytics</button>' : '') +
+          '</div>' +
           '</div>' +
           '<small style="color:var(--mut)">' + E(item.date) + " · " + E(item.difficulty || "Medium") + " · " + E(item.mode || "Text") + " · " + E(item.grade) + '</small>' +
           '</div>'
         );
-      }).join("")
+      }).join("") +
+      '<div id="dash-report-viewer" style="display:none;margin-top:16px"></div>'
       : '<p style="color:var(--mut)">No AI interviews taken yet. <a href="#mockinterview" style="color:var(--b);font-weight:600">Start an AI Mock Interview ↗</a></p>';
 
     d.innerHTML =
@@ -3894,10 +3949,65 @@
       '</div>' +
 
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">' +
+      dashAnalyticsHtml +
       '<div class="card"><h3>My Enrolled Courses</h3><div style="margin-top:14px">' + coursesHtml + '</div></div>' +
       '<div class="card"><h3>Recent Mock Test Results</h3><div style="margin-top:14px">' + testHistoryHtml + '</div></div>' +
       '<div class="card" style="grid-column:1 / -1"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><h3>Private AI Interview History</h3><a class="btn lb" href="#mockinterview">Go to AI Interview Hub ↗</a></div><div style="margin-top:14px">' + interviewHistoryHtml + '</div></div>' +
       '</div>';
+
+    if (interviewsCount) {
+      var trendCanvas = $("dash-interview-trend-canvas");
+      if (trendCanvas && trendCanvas.getContext) {
+        var ctx = trendCanvas.getContext("2d");
+        var cw = trendCanvas.width;
+        var ch = trendCanvas.height;
+        var padL = 34, padR = 16, padT = 16, padB = 28;
+        var pw = cw - padL - padR, ph = ch - padT - padB;
+        ctx.clearRect(0, 0, cw, ch);
+        var chronological = interviewsList.slice(0, 10).reverse();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "600 10px sans-serif";
+        ctx.textAlign = "right";
+        [0, 50, 100].forEach(function (v) {
+          var gy = padT + ph - (v / 100) * ph;
+          ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(cw - padR, gy); ctx.stroke();
+          ctx.fillText(String(v), padL - 6, gy + 3);
+        });
+        var step = chronological.length > 1 ? pw / (chronological.length - 1) : pw / 2;
+        var pts = chronological.map(function (it, i) {
+          var p = Math.max(0, Math.min(100, Number(it.percentage || 0)));
+          return { x: chronological.length > 1 ? padL + i * step : padL + pw / 2, y: padT + ph - (p / 100) * ph, label: "#" + (i + 1) + " (" + p + "%)" };
+        });
+        if (pts.length > 1) {
+          ctx.beginPath();
+          pts.forEach(function (p, idx) { if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+          ctx.strokeStyle = "#8b5cf6";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+        ctx.textAlign = "center";
+        pts.forEach(function (p) {
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#10b981"; ctx.fill();
+          ctx.fillStyle = "#94a3b8"; ctx.fillText(p.label, p.x, ch - 8);
+        });
+      }
+
+      d.querySelectorAll(".btn-dash-view-report").forEach(function (btn) {
+        btn.onclick = function () {
+          var item = interviewsList[Number(btn.dataset.idx)];
+          var viewer = $("dash-report-viewer");
+          if (!item || !item.report || !viewer || !window.AspirexInterviewStudio || !window.AspirexInterviewStudio.renderSavedReport) return;
+          viewer.style.display = "block";
+          viewer.innerHTML = '<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button type="button" class="btn g" id="btn-close-dash-report" style="padding:5px 12px;font-size:0.8rem">Close Report ✕</button></div><div id="dash-report-mount"></div>';
+          window.AspirexInterviewStudio.renderSavedReport($("dash-report-mount"), item.report);
+          var closeBtn = $("btn-close-dash-report");
+          if (closeBtn) closeBtn.onclick = function () { viewer.style.display = "none"; viewer.innerHTML = ""; };
+          viewer.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
+      });
+    }
 
     (function () {
       var storeKey = "aspirex_profile_links";

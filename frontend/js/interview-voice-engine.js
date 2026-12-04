@@ -399,27 +399,99 @@
             voices.find(function (v) { return /en/i.test(v.lang) && wantRx.test(v.name); });
           if (chosen) utter.voice = chosen;
 
-          utter.onstart = function () {
-            if (myGen !== speechGenId) return;
-            isAISpeaking = true;
-            if (avatarCtrl) avatarCtrl.setState("speaking");
-            if (callbacks.onSpeechStart) callbacks.onSpeechStart(String(text));
-          };
-          utter.onboundary = function (evt) {
-            if (myGen !== speechGenId) return;
-            var chIdx = evt.charIndex || 0;
-            var chLen = evt.charLength || 2;
-            var ch = String(text).slice(chIdx, chIdx + chLen);
-            var hasOpenVowel = /[aeiou]/i.test(ch);
-            if (avatarCtrl) avatarCtrl.pulseSyllable(hasOpenVowel ? 0.82 : 0.48);
-            if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(chIdx, chLen, String(text));
-          };
-          utter.onend = function () {
-            if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(String(text).length, 0, String(text));
-            finish();
-          };
-          utter.onerror = finish;
-          window.speechSynthesis.speak(utter);
+          var fullText = String(text);
+          var parts = fullText.length <= 160 ? [fullText] : (fullText.match(/[^.!?]+[.!?]*\s*/g) || [fullText]);
+          var chunks = [];
+          var off = 0;
+          var acc = "";
+          var accStart = 0;
+          for (var ci = 0; ci < parts.length; ci++) {
+            var p = parts[ci];
+            if (acc && (acc.length + p.length) > 160) {
+              chunks.push({ text: acc.trim(), offset: accStart });
+              acc = p;
+              accStart = off;
+            } else {
+              if (!acc) accStart = off;
+              acc += p;
+            }
+            off += p.length;
+          }
+          if (acc.trim()) chunks.push({ text: acc.trim(), offset: accStart });
+          if (!chunks.length) chunks.push({ text: fullText, offset: 0 });
+
+          var started = false;
+          var idx = 0;
+
+          function speakNextChunk() {
+            if (myGen !== speechGenId || isDisposed) return;
+            if (idx >= chunks.length) {
+              if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(fullText.length, 0, fullText);
+              finish();
+              return;
+            }
+            var chunk = chunks[idx++];
+            var chunkUtter = new SpeechSynthesisUtterance(chunk.text);
+            chunkUtter.rate = utter.rate;
+            chunkUtter.pitch = utter.pitch;
+            chunkUtter.lang = utter.lang || "en-US";
+            if (chosen) chunkUtter.voice = chosen;
+
+            var lastBoundaryAt = 0;
+            var fallbackCharTimer = null;
+            var estMsPerChar = Math.max(38, Math.round(62 / (utter.rate || 1)));
+            var simPos = 0;
+
+            chunkUtter.onstart = function () {
+              if (myGen !== speechGenId) return;
+              isAISpeaking = true;
+              if (avatarCtrl) avatarCtrl.setState("speaking");
+              if (!started) {
+                started = true;
+                if (callbacks.onSpeechStart) callbacks.onSpeechStart(fullText);
+              }
+              fallbackCharTimer = setInterval(function () {
+                if (myGen !== speechGenId || isDisposed || !isAISpeaking) {
+                  clearInterval(fallbackCharTimer);
+                  return;
+                }
+                if (Date.now() - lastBoundaryAt > 210 && simPos < chunk.text.length) {
+                  var ch = chunk.text[simPos];
+                  simPos += 2;
+                  if (avatarCtrl) avatarCtrl.pulseSyllable(/[aeiou]/i.test(ch) ? 0.78 : 0.45, ch);
+                  if (callbacks.onSpeechProgress) {
+                    callbacks.onSpeechProgress(chunk.offset + Math.min(chunk.text.length - 1, simPos), 2, fullText);
+                  }
+                }
+              }, estMsPerChar * 2);
+            };
+
+            chunkUtter.onboundary = function (evt) {
+              if (myGen !== speechGenId) return;
+              lastBoundaryAt = Date.now();
+              var localIdx = evt.charIndex || 0;
+              var chLen = evt.charLength || 2;
+              simPos = localIdx;
+              var ch = chunk.text.slice(localIdx, localIdx + chLen);
+              var vowelMatch = ch.match(/[aeiou]/i);
+              var visemeChar = vowelMatch ? vowelMatch[0] : (ch[0] || "a");
+              if (avatarCtrl) avatarCtrl.pulseSyllable(vowelMatch ? 0.85 : 0.5, visemeChar);
+              if (callbacks.onSpeechProgress) callbacks.onSpeechProgress(chunk.offset + localIdx, chLen, fullText);
+            };
+
+            chunkUtter.onend = function () {
+              if (fallbackCharTimer) clearInterval(fallbackCharTimer);
+              speakNextChunk();
+            };
+            chunkUtter.onerror = function () {
+              if (fallbackCharTimer) clearInterval(fallbackCharTimer);
+              speakNextChunk();
+            };
+
+            window.speechSynthesis.speak(chunkUtter);
+          }
+
+          speakNextChunk();
         } catch (e) {
           finish();
         }

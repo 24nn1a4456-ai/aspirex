@@ -641,7 +641,7 @@ function createOpenAIRealtimeSession(env, session) {
   });
 }
 
-// Local semantic evaluator across all 6 core criteria (+ compatibility fields)
+// Calibrated local semantic evaluator across all 6 core criteria
 function evaluateLocally(questionObj, answerText, codeText, session) {
   const combined = `${answerText || ''} ${codeText || ''}`.trim();
   const norm = combined.toLowerCase();
@@ -649,26 +649,62 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
   const uniqueWords = new Set(words);
   const wordCount = words.length;
 
+  // Detect non-substantive or placeholder answers accurately
+  const isNonAnswer = wordCount < 6 || /\b(i don'?t know|no idea|not sure|skip|pass|nothing|cannot answer)\b/i.test(norm) && wordCount < 14;
+
   const keywords = Array.isArray(questionObj && questionObj.keywords) ? questionObj.keywords : [];
-  const matchedKeywords = keywords.filter(k => norm.includes(String(k).toLowerCase()));
-  const missedKeywords = keywords.filter(k => !norm.includes(String(k).toLowerCase()));
+  const qWords = String(questionObj && questionObj.text || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3);
+  const matchedKeywords = keywords.filter(k => {
+    const kl = String(k).toLowerCase();
+    if (norm.includes(kl)) return true;
+    const parts = kl.split(/\s+/).filter(p => p.length > 3);
+    return parts.length > 0 && parts.every(p => norm.includes(p.slice(0, Math.max(4, p.length - 1))));
+  });
+  const missedKeywords = keywords.filter(k => !matchedKeywords.includes(k));
+
+  const qOverlap = qWords.filter(qw => uniqueWords.has(qw)).length;
+  const hasTopicGrounding = matchedKeywords.length > 0 || qOverlap >= 2;
 
   const hasExample = /\b(for example|e\.g\.|instance|suppose|scenario|in practice|like when|used in|in my project|at work)\b/i.test(combined);
-  const hasReasoning = /\b(because|therefore|since|so that|trade-?off|complexity|advantage|disadvantage|whereas|however|instead|when|result)\b/i.test(combined);
-  const hasStructure = /\b(first|second|finally|step|1\)|2\)|summary|overall|situation|action|result)\b/i.test(combined) || wordCount >= 35;
-  const mentionsComplexity = /\bo\(|time complexity|space complexity|latency|throughput|memory|scale|edge case\b/i.test(combined);
+  const hasReasoning = /\b(because|therefore|since|so that|trade-?off|complexity|advantage|disadvantage|whereas|however|instead|when|result|prevent|avoid)\b/i.test(combined);
+  const hasStructure = /\b(first|second|third|finally|step|1\)|2\)|summary|overall|situation|task|action|result)\b/i.test(combined) || wordCount >= 38;
+  const mentionsComplexity = /\bo\(|time complexity|space complexity|latency|throughput|memory|scale|edge case|bottleneck\b/i.test(combined);
+  const hasStarMarkers = /\b(situation|task|action|result|outcome|impact|team|learned)\b/i.test(combined);
 
-  const kwRatio = keywords.length ? matchedKeywords.length / keywords.length : Math.min(1, uniqueWords.size / 18);
-  const lengthFactor = Math.min(1, wordCount / 45);
+  // Check substantive code (ignoring TODO comments)
+  const cleanCode = String(codeText || '').replace(/\/\/.*|#.*/g, '').replace(/\b(todo|pass)\b/gi, '').trim();
+  const hasSubstantiveCode = cleanCode.length > 35 && /\b(return|for|while|if|map|set|dict|class|function|def|=>|push|pop)\b/i.test(cleanCode);
 
-  const technicalCorrectness = clamp10(3.5 + kwRatio * 4.5 + (mentionsComplexity ? 1.0 : 0) + (codeText && codeText.length > 30 ? 1.0 : 0));
-  const conceptualUnderstanding = clamp10(3.5 + kwRatio * 4.0 + (hasReasoning ? 1.5 : 0) + lengthFactor * 1.0);
-  const communicationClarity = clamp10(4.2 + (wordCount >= 18 ? 2.2 : 0.5) + (hasStructure ? 2.0 : 0.5) + Math.min(1.2, uniqueWords.size / 30));
-  const relevance = clamp10(4.0 + kwRatio * 4.2 + (wordCount >= 12 ? 1.2 : 0));
-  const problemSolvingAbility = clamp10(3.4 + (hasReasoning ? 2.4 : 0.6) + (hasExample ? 1.8 : 0.6) + (codeText && codeText.length > 30 ? 1.8 : 0) + kwRatio * 1.2);
-  const completeness = clamp10(3.0 + lengthFactor * 3.5 + kwRatio * 3.0);
+  const kwRatio = keywords.length ? matchedKeywords.length / keywords.length : Math.min(1, uniqueWords.size / 20);
+  const lengthFactor = Math.min(1, wordCount / 48);
 
-  const practicalApplication = clamp10(3.2 + (hasExample ? 2.8 : 0.8) + (codeText && codeText.length > 30 ? 2.0 : 0) + kwRatio * 1.5);
+  let technicalCorrectness;
+  let conceptualUnderstanding;
+  let communicationClarity;
+  let relevance;
+  let problemSolvingAbility;
+  let completeness;
+
+  if (isNonAnswer) {
+    technicalCorrectness = 1.5;
+    conceptualUnderstanding = 1.5;
+    communicationClarity = clamp10(2.5 + Math.min(1.5, wordCount / 8));
+    relevance = 2.0;
+    problemSolvingAbility = 1.5;
+    completeness = 1.5;
+  } else {
+    const isBehavioral = session && (session.interviewType === 'Behavioral' || session.interviewType === 'HR');
+    const domainBonus = isBehavioral ? (hasStarMarkers ? 1.4 : 0) : ((mentionsComplexity ? 1.1 : 0) + (hasSubstantiveCode ? 1.2 : 0));
+
+    technicalCorrectness = clamp10(2.4 + kwRatio * 5.2 + domainBonus + (hasTopicGrounding ? 0.8 : -0.8));
+    conceptualUnderstanding = clamp10(2.5 + kwRatio * 4.4 + (hasReasoning ? 1.8 : 0) + lengthFactor * 1.1);
+    communicationClarity = clamp10(3.4 + (wordCount >= 18 ? 2.2 : 0.4) + (hasStructure ? 2.2 : 0.5) + Math.min(1.4, uniqueWords.size / 28));
+    relevance = clamp10(2.6 + kwRatio * 4.6 + (hasTopicGrounding ? 1.8 : -0.6) + (wordCount >= 12 ? 0.8 : 0));
+    problemSolvingAbility = clamp10(2.4 + (hasReasoning ? 2.5 : 0.5) + (hasExample ? 1.8 : 0.4) + (hasSubstantiveCode ? 1.6 : 0) + kwRatio * 1.4);
+    completeness = clamp10(2.2 + lengthFactor * 3.6 + kwRatio * 3.4 + (hasExample ? 0.8 : 0));
+  }
+
+  const practicalApplication = clamp10(2.4 + (hasExample ? 3.0 : 0.6) + (hasSubstantiveCode ? 2.0 : 0) + kwRatio * 1.8);
   const logicalExplanation = problemSolvingAbility;
 
   const avg10 = Math.round(((technicalCorrectness + conceptualUnderstanding + communicationClarity + relevance + problemSolvingAbility + completeness) / 6) * 10) / 10;
@@ -676,15 +712,17 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
 
   let verdict = 'partially_correct';
   if (avg10 >= 7.2) verdict = 'correct';
-  else if (avg10 < 4.5) verdict = 'incorrect';
+  else if (avg10 < 4.6) verdict = 'incorrect';
 
   const strengths = [];
   if (matchedKeywords.length) strengths.push(`Addressed key concepts including ${matchedKeywords.slice(0, 3).join(', ')}.`);
   if (hasReasoning) strengths.push('Included causal reasoning or trade-off analysis.');
   if (hasExample) strengths.push('Grounded explanation with practical context or examples.');
-  if (!strengths.length) strengths.push('Attempted to address the prompt directly.');
+  if (hasSubstantiveCode) strengths.push('Provided concrete algorithmic code structure.');
+  if (!strengths.length) strengths.push(isNonAnswer ? 'Acknowledged the prompt; needs substantive technical or behavioral detail.' : 'Attempted to address the prompt directly.');
 
   const weaknesses = [];
+  if (isNonAnswer) weaknesses.push('Response lacked actionable concepts or explanation—attempt a structured walkthrough even when unsure.');
   if (missedKeywords.length) weaknesses.push(`Could deepen coverage of: ${missedKeywords.slice(0, 3).join(', ')}.`);
   if (!hasExample) weaknesses.push('Adding a concrete real-world example or scenario would strengthen the answer.');
   if (wordCount < 25) weaknesses.push('Response was relatively brief; expand on how and why the mechanism works.');
@@ -705,7 +743,7 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
     score10: avg10,
     score100,
     verdict,
-    conceptsAddressed: matchedKeywords.length ? matchedKeywords : Array.from(uniqueWords).slice(0, 4),
+    conceptsAddressed: matchedKeywords.length ? matchedKeywords : (isNonAnswer ? [] : Array.from(uniqueWords).slice(0, 4)),
     missingOrIncorrectConcepts: missedKeywords.slice(0, 4),
     estimatedKnowledgeLevel: avg10 >= 7.8 ? 'Strong' : (avg10 >= 5.5 ? 'Intermediate' : 'Foundational'),
     strengths,
@@ -1423,6 +1461,86 @@ function buildPersonalizedPracticeRoadmap(session, categoryPerf, recommendedTopi
   };
 }
 
+function buildPerformancePredictions(session, evaluated, categoryPerf, overallScore100) {
+  const clampPct = v => Math.min(99, Math.max(5, Math.round(v)));
+  const count = evaluated.length;
+  if (!count) {
+    return {
+      hiringReadinessPct: 0,
+      readinessVerdict: 'Insufficient Data — Answer at least 1 question',
+      confidenceLevel: 'Low',
+      trendSlope: 'Not Established',
+      projectedNextScore100: 0,
+      strongestCategory: null,
+      focusPriorityCategory: null,
+      companyTierFit: {
+        campusAndServicePct: 0,
+        startupAndMidMarketPct: 0,
+        productAndFaangPct: 0
+      }
+    };
+  }
+
+  const tc100 = categoryPerf.technicalCorrectness ? categoryPerf.technicalCorrectness.score100 : overallScore100;
+  const ps100 = categoryPerf.problemSolvingAbility ? categoryPerf.problemSolvingAbility.score100 : overallScore100;
+  const cc100 = categoryPerf.communicationClarity ? categoryPerf.communicationClarity.score100 : overallScore100;
+
+  // Consistency penalty if scores swing wildly across questions
+  const scores = evaluated.map(e => Number(e.score100 || 0));
+  const mean = scores.reduce((a, b) => a + b, 0) / count;
+  const variance = scores.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / count;
+  const stdDev = Math.sqrt(variance);
+  const consistencyAdj = stdDev > 18 ? -5 : (stdDev < 8 && count >= 2 ? 3 : 0);
+
+  // Adaptive difficulty adjustment
+  const finalDiff = session.currentDifficulty || session.difficulty || 'Medium';
+  const diffBonus = finalDiff === 'Hard' ? 6 : (finalDiff === 'Easy' ? -4 : 1);
+
+  // Trend across session (second half vs first half)
+  let trendSlope = 'Steady';
+  if (count >= 2) {
+    const mid = Math.floor(count / 2);
+    const firstAvg = scores.slice(0, mid).reduce((a, b) => a + b, 0) / Math.max(1, mid);
+    const secondAvg = scores.slice(mid).reduce((a, b) => a + b, 0) / Math.max(1, count - mid);
+    if (secondAvg - firstAvg >= 5) trendSlope = 'Improving';
+    else if (firstAvg - secondAvg >= 5) trendSlope = 'Declining';
+  }
+
+  // Weighted readiness model anchored to Technical + Problem-Solving + Communication
+  const rawReadiness = overallScore100 * 0.55 + tc100 * 0.2 + ps100 * 0.15 + cc100 * 0.1 + diffBonus + consistencyAdj;
+  const hiringReadinessPct = clampPct(rawReadiness);
+
+  let readinessVerdict = 'Early Stage / Foundational';
+  if (hiringReadinessPct >= 82 && tc100 >= 75) readinessVerdict = 'Strong Hire / Production Ready';
+  else if (hiringReadinessPct >= 68) readinessVerdict = 'Hire / Interview Ready';
+  else if (hiringReadinessPct >= 52) readinessVerdict = 'Borderline / Targeted Prep Needed';
+
+  const catList = Object.values(categoryPerf).sort((a, b) => b.score100 - a.score100);
+  const strongestCategory = catList[0] ? { label: catList[0].label, score100: catList[0].score100 } : null;
+  const weakest = catList[catList.length - 1];
+  const focusPriorityCategory = weakest ? { label: weakest.label, score100: weakest.score100 } : null;
+
+  const projectedGain = Math.min(22, Math.max(4, Math.round((100 - overallScore100) * 0.35)));
+  const projectedNextScore100 = Math.min(98, overallScore100 + projectedGain);
+
+  const confidenceLevel = count >= 4 ? 'High' : (count >= 2 ? 'Moderate' : 'Low (More Answers Needed)');
+
+  return {
+    hiringReadinessPct,
+    readinessVerdict,
+    confidenceLevel,
+    trendSlope,
+    projectedNextScore100,
+    strongestCategory,
+    focusPriorityCategory,
+    companyTierFit: {
+      campusAndServicePct: clampPct(hiringReadinessPct + 12),
+      startupAndMidMarketPct: clampPct(hiringReadinessPct + 2),
+      productAndFaangPct: clampPct(hiringReadinessPct * 0.85 + (finalDiff === 'Hard' ? 8 : -6))
+    }
+  };
+}
+
 function finalizeSessionReport(session, db) {
   session.status = 'ended';
   session.phase = 'ended';
@@ -1516,6 +1634,7 @@ function finalizeSessionReport(session, db) {
   }));
 
   const practiceRoadmap = buildPersonalizedPracticeRoadmap(session, categoryWisePerformance, recommendedLearningTopics, evaluated);
+  const predictions = buildPerformancePredictions(session, evaluated, categoryWisePerformance, overallScore100);
 
   let grade = 'Strong Practice Readiness';
   if (overallScore100 >= 85) grade = 'Excellent — Interview Ready';
@@ -1572,6 +1691,7 @@ function finalizeSessionReport(session, db) {
     suggestedImprovements,
     recommendedLearningTopics,
     practiceRoadmap,
+    predictions,
     integrityEvents: session.integrityEvents,
     generatedAt: new Date().toISOString()
   };

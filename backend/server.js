@@ -828,6 +828,7 @@ function saveConversationalSummaryToHistory(db, user, session, report) {
     completenessScore: report.dimensions.completeness,
     conceptualScore: report.dimensions.conceptualUnderstanding,
     grade: report.grade,
+    predictions: report.predictions || null,
     interviewerGender: session.avatar.interviewerGender,
     interviewerAvatarId: session.avatar.interviewerAvatarId,
     interviewerVoiceId: session.avatar.interviewerVoiceId,

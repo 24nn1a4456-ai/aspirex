@@ -1230,10 +1230,13 @@
     } else {
       var badge = $("studio-provider-badge");
       if (badge) {
+        var modeTag = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "🎥 3D AI Avatar" : "🗣️ Interactive Avatar";
         badge.textContent = (studioState.aiStatus && studioState.aiStatus.geminiConfigured)
-          ? "🗣️ ASPIREX Neural Voice Avatar"
-          : "🗣️ ASPIREX Interactive Voice Avatar";
+          ? modeTag + " · Neural Voice"
+          : modeTag + " · Natural Speech";
       }
+      var streamSt = $("liveavatar-stream-status");
+      if (streamSt) streamSt.textContent = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "3D Avatar Live" : "Avatar Live";
       setCandidateAnswerButton(false);
       updateStudioStatus("Connected · Ready", "listening");
       speakInterviewerLine(greeting);
@@ -1509,9 +1512,82 @@
     }
   }
 
-  function renderReport(report, savedRecord) {
-    cleanup();
-    var stage = $("interview-stage");
+  function drawSessionProgressionChart(canvas, items) {
+    if (!canvas || !canvas.getContext || !items || !items.length) return;
+    var ctx = canvas.getContext("2d");
+    var w = canvas.width;
+    var h = canvas.height;
+    var padL = 38;
+    var padR = 18;
+    var padT = 20;
+    var padB = 34;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+    ctx.clearRect(0, 0, w, h);
+
+    // Horizontal grid lines
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "600 10px sans-serif";
+    ctx.textAlign = "right";
+    [0, 25, 50, 75, 100].forEach(function (val) {
+      var y = padT + plotH - (val / 100) * plotH;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+      ctx.fillText(String(val), padL - 6, y + 3);
+    });
+
+    var n = items.length;
+    var stepX = n > 1 ? plotW / (n - 1) : plotW / 2;
+    var pts = items.map(function (it, idx) {
+      var s = Math.max(0, Math.min(100, Number(it.score100 || (it.score10 ? it.score10 * 10 : 0))));
+      return {
+        x: n > 1 ? padL + idx * stepX : padL + plotW / 2,
+        y: padT + plotH - (s / 100) * plotH,
+        score: s,
+        diff: (it.difficulty || "M").slice(0, 1).toUpperCase(),
+        label: "Q" + (idx + 1)
+      };
+    });
+
+    // Area fill
+    if (pts.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, padT + plotH);
+      pts.forEach(function (p) { ctx.lineTo(p.x, p.y); });
+      ctx.lineTo(pts[pts.length - 1].x, padT + plotH);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(124, 92, 255, 0.16)";
+      ctx.fill();
+
+      ctx.beginPath();
+      pts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+      ctx.strokeStyle = "#7c5cff";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    ctx.textAlign = "center";
+    pts.forEach(function (p) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = p.score >= 72 ? "#10b981" : (p.score >= 50 ? "#f59e0b" : "#ef4444");
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "700 10px sans-serif";
+      ctx.fillText(p.label + " (" + p.diff + ")", p.x, h - 10);
+    });
+  }
+
+  function renderReport(report, savedRecord, targetStageEl) {
+    if (!targetStageEl) cleanup();
+    var stage = targetStageEl || $("interview-stage");
     if (!stage || !report) return;
 
     if (savedRecord && studioState.handlers.onRecordSaved) {
@@ -1629,15 +1705,45 @@
         '</div>'
       : "";
 
+    var pred = report.predictions || null;
+    var tierFit = (pred && pred.companyTierFit) || {};
+    var predictionsHtml = pred
+      ? '<div class="prediction-analytics-card">' +
+          '<div class="prediction-header">' +
+            '<div>' +
+              '<span class="chip" style="font-size:0.74rem">🎯 AI Readiness Prediction</span>' +
+              '<h3 style="margin:6px 0 2px">' + esc(pred.readinessVerdict) + '</h3>' +
+              '<small style="color:var(--mut)">Confidence: <b>' + esc(pred.confidenceLevel) + '</b> · Session Trend: <b>' + esc(pred.trendSlope) + '</b></small>' +
+            '</div>' +
+            '<div class="prediction-gauge-box">' +
+              '<div class="prediction-pct">' + Number(pred.hiringReadinessPct || 0) + '%</div>' +
+              '<small>Hiring Readiness</small>' +
+            '</div>' +
+          '</div>' +
+          '<div class="prediction-tiers-grid">' +
+            '<div class="tier-bar-item"><div class="rubric-label"><span>Campus &amp; Service Drives</span><b>' + (tierFit.campusAndServicePct || 0) + '%</b></div><div class="rubric-bar"><i style="width:' + (tierFit.campusAndServicePct || 0) + '%"></i></div></div>' +
+            '<div class="tier-bar-item"><div class="rubric-label"><span>Startups &amp; Mid-Market</span><b>' + (tierFit.startupAndMidMarketPct || 0) + '%</b></div><div class="rubric-bar"><i style="width:' + (tierFit.startupAndMidMarketPct || 0) + '%"></i></div></div>' +
+            '<div class="tier-bar-item"><div class="rubric-label"><span>Product &amp; Tier-1</span><b>' + (tierFit.productAndFaangPct || 0) + '%</b></div><div class="rubric-bar"><i style="width:' + (tierFit.productAndFaangPct || 0) + '%"></i></div></div>' +
+          '</div>' +
+          '<div class="prediction-insights-row">' +
+            (pred.strongestCategory ? '<span class="tech-tag" style="color:var(--ok);border-color:var(--ok)">Top Strength: ' + esc(pred.strongestCategory.label) + ' (' + pred.strongestCategory.score100 + '/100)</span>' : '') +
+            (pred.focusPriorityCategory ? '<span class="tech-tag" style="color:#f59e0b;border-color:#f59e0b">Priority Focus: ' + esc(pred.focusPriorityCategory.label) + ' (' + pred.focusPriorityCategory.score100 + '/100)</span>' : '') +
+            '<span class="tech-tag">Projected Next Score: <b>' + Number(pred.projectedNextScore100 || 0) + ' / 100</b></span>' +
+          '</div>' +
+        '</div>'
+      : '';
+
     stage.innerHTML =
       '<div class="scorecard-card fade-up" style="text-align:left">' +
         '<div style="text-align:center;margin-bottom:24px">' +
           '<span class="chip">Interview Complete · Camera &amp; Mic Released</span>' +
-          '<h2 style="margin-top:10px">Comprehensive Interview Report</h2>' +
+          '<h2 style="margin-top:10px">Comprehensive Interview Analytics &amp; Report</h2>' +
           '<p style="color:var(--mut)">' + esc(report.interviewType || report.track) + ' · ' + esc(report.role) + ' (' + esc(report.technology || "General") + ') · Conducted by ' + esc(report.interviewerName) + '</p>' +
           '<div class="scorecard-badge">' + score100 + ' / 100</div>' +
           '<div class="scorecard-grade">' + esc(report.grade) + '</div>' +
         '</div>' +
+
+        predictionsHtml +
 
         '<div class="score-metrics">' +
           '<div class="metric-box"><small>Overall Score</small><div class="metric-val">' + score100 + ' / 100</div></div>' +
@@ -1646,6 +1752,11 @@
           '<div class="metric-box"><small>Correct</small><div class="metric-val" style="color:var(--ok)">' + (report.counts ? report.counts.correct : 0) + '</div></div>' +
           '<div class="metric-box"><small>Partially Correct</small><div class="metric-val" style="color:#ffb347">' + (report.counts ? report.counts.partiallyCorrect : 0) + '</div></div>' +
           '<div class="metric-box"><small>Incorrect</small><div class="metric-val" style="color:var(--bad)">' + (report.counts ? report.counts.incorrect : 0) + '</div></div>' +
+        '</div>' +
+
+        '<div class="analytics-chart-card">' +
+          '<h3>Question-by-Question Score &amp; Adaptive Difficulty Progression</h3>' +
+          '<canvas id="studio-progression-canvas" width="640" height="190" style="width:100%;max-width:680px;height:190px"></canvas>' +
         '</div>' +
 
         '<h3 style="margin:22px 0 8px">Category-Wise Performance (6 Evaluation Dimensions)</h3>' +
@@ -1671,9 +1782,11 @@
 
         '<div style="margin-top:26px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap">' +
           '<button type="button" class="btn" id="btn-report-retake">Practice Another Interview 🔄</button>' +
-          '<a class="btn g" href="#dashboard">View Dashboard 👤</a>' +
+          '<a class="btn g" href="#dashboard">Open Analytics Dashboard 📊</a>' +
         '</div>' +
       '</div>';
+
+    drawSessionProgressionChart($("studio-progression-canvas"), report.questionByQuestion || []);
 
     if (window.AspirexInterviewUI && window.AspirexInterviewUI.renderPerformanceReport) {
       window.AspirexInterviewUI.renderPerformanceReport($("studio-perf-radar-mount"), {
@@ -1870,6 +1983,9 @@
 
   window.AspirexInterviewStudio = {
     enterRoom: enterRoom,
-    cleanup: cleanup
+    cleanup: cleanup,
+    renderSavedReport: function (containerEl, report) {
+      renderReport(report, null, containerEl);
+    }
   };
 })();

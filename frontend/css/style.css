@@ -5460,3 +5460,105 @@ header nav a,
     width: 100%;
   }
 }
+
+/* ── 3D AI Avatar Canvas & Predictive Analytics Dashboard ── */
+.aspirex-3d-avatar-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 16px;
+}
+
+.aspirex-avatar-stage.size-large .aspirex-3d-avatar-canvas {
+  width: 260px;
+  height: 196px;
+}
+
+.aspirex-avatar-stage.size-medium .aspirex-3d-avatar-canvas {
+  width: 160px;
+  height: 140px;
+}
+
+.prediction-analytics-card {
+  margin: 18px 0 22px;
+  padding: 20px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--a) 35%, var(--bd));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--a) 10%, var(--card)), color-mix(in srgb, var(--b) 8%, var(--card)));
+}
+
+.prediction-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.prediction-gauge-box {
+  padding: 12px 20px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--a) 16%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--a) 40%, transparent);
+  text-align: center;
+  min-width: 135px;
+}
+
+.prediction-pct {
+  font-size: 1.9rem;
+  font-weight: 800;
+  color: var(--a);
+  line-height: 1.1;
+}
+
+.prediction-gauge-box small {
+  font-size: 0.74rem;
+  color: var(--mut);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.prediction-tiers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.tier-bar-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  border: 1px solid var(--bd);
+}
+
+.prediction-insights-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.analytics-chart-card {
+  margin: 18px 0;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--bd);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.analytics-chart-card h3,
+.analytics-chart-card h4 {
+  margin: 0 0 10px;
+  font-size: 0.98rem;
+}
+
+.dash-analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 16px;
+}
+
+.dash-analytics-grid .analytics-chart-card {
+  margin: 0;
+}
