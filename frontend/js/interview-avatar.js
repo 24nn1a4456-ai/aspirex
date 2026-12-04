@@ -88,12 +88,45 @@
     return { open: 0.52, spread: 1.0, round: 0.12 };
   }
 
-  var STUDIO_FEMALE_IMG_SRC = "assets/avatars/aspirex-interviewer-female.jpg";
+  var STUDIO_AVATARS = {
+    female: {
+      src: "assets/avatars/aspirex-interviewer-female.jpg",
+      mouthX: 490,
+      mouthY: 212,
+      mouthTilt: 0.04,
+      mouthBoxX: 435,
+      mouthSpanX: 456,
+      mouthSpanW: 68,
+      upperLipY: 204,
+      lowerLipY: 215,
+      eyes: [
+        { x: 454, y: 142, sx: 440, sy: 129, sh: 9 },
+        { x: 524, y: 146, sx: 510, sy: 133, sh: 9 }
+      ]
+    },
+    male: {
+      src: "assets/avatars/aspirex-interviewer-male.jpg",
+      mouthX: 496,
+      mouthY: 192,
+      mouthTilt: 0.02,
+      mouthBoxX: 442,
+      mouthSpanX: 465,
+      mouthSpanW: 64,
+      upperLipY: 185,
+      lowerLipY: 195,
+      eyes: [
+        { x: 466, y: 132, sx: 452, sy: 122, sh: 6 },
+        { x: 532, y: 133, sx: 518, sy: 123, sh: 6 }
+      ]
+    }
+  };
 
-  function createStudioPhotoAvatar(canvasEl, stage, personality, name, statusText, bars) {
+  function createStudioPhotoAvatar(canvasEl, stage, gender, personality, name, statusText, bars) {
     if (!canvasEl || !canvasEl.getContext || typeof Image === "undefined") return null;
     var ctx = canvasEl.getContext("2d");
     if (!ctx) return null;
+
+    var anchor = STUDIO_AVATARS[gender === "male" ? "male" : "female"] || STUDIO_AVATARS.female;
 
     canvasEl.width = 1024;
     canvasEl.height = 576;
@@ -102,7 +135,7 @@
     var imgLoaded = false;
     var destroyed = false;
     img.onload = function () { imgLoaded = true; };
-    img.src = STUDIO_FEMALE_IMG_SRC;
+    img.src = anchor.src;
 
     // Offscreen lip-feather mask buffer for natural jaw/lip warping
     var mouthBuf = document.createElement("canvas");
@@ -195,7 +228,6 @@
         ctx.drawImage(img, 0, 0, 1024, 576);
 
         // 1. Real-time Lip & Jaw Movement on the 1024x576 Studio Portrait
-        // Measured mouth center: (490, 212), lip span: x=456..524, chin: y=212..262
         if (currentState === "speaking" || curOpen > 0.04) {
           var drop = curOpen * 8.5;
           var rx = 21 * (curSpread * (1 - curRound * 0.22));
@@ -204,20 +236,21 @@
           if (curOpen > 0.10) {
             // Soft feathered dark inner mouth cavity
             ctx.save();
-            var grad = ctx.createRadialGradient(490, 213 + drop * 0.25, 1, 490, 213 + drop * 0.25, rx + 4);
+            var cavY = anchor.mouthY + 1.5 + drop * 0.28;
+            var grad = ctx.createRadialGradient(anchor.mouthX, cavY, 1, anchor.mouthX, cavY, rx + 4);
             grad.addColorStop(0, "rgba(42, 10, 18, " + Math.min(0.88, 0.35 + curOpen * 0.55).toFixed(2) + ")");
             grad.addColorStop(0.75, "rgba(58, 16, 26, " + Math.min(0.6, curOpen * 0.45).toFixed(2) + ")");
             grad.addColorStop(1, "rgba(58, 16, 26, 0)");
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.ellipse(490, 213 + drop * 0.25, rx, ry + 2.5, 0.04, 0, Math.PI * 2);
+            ctx.ellipse(anchor.mouthX, cavY, rx, ry + 2.2, anchor.mouthTilt, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
 
             // Warp real lower lip + chin pixels downward in tapered strips for seamless organic motion
             if (mouthCtx) {
               mouthCtx.clearRect(0, 0, 110, 68);
-              mouthCtx.drawImage(img, 435, 212, 110, 56, 0, 0, 110, 56);
+              mouthCtx.drawImage(img, anchor.mouthBoxX, anchor.mouthY, 110, 56, 0, 0, 110, 56);
               var slices = 10;
               var sliceH = 44 / slices;
               for (var s = 0; s < slices; s++) {
@@ -226,9 +259,9 @@
                 var dy = drop * weight;
                 ctx.save();
                 ctx.beginPath();
-                ctx.ellipse(490, 215 + s * sliceH + dy, 35 - progress * 4, sliceH * 1.3, 0.04, 0, Math.PI * 2);
+                ctx.ellipse(anchor.mouthX, (anchor.mouthY + 3) + s * sliceH + dy, 35 - progress * 4, sliceH * 1.3, anchor.mouthTilt, 0, Math.PI * 2);
                 ctx.clip();
-                ctx.drawImage(mouthBuf, 0, s * sliceH, 110, sliceH + 2, 435, 212 + s * sliceH + dy, 110, sliceH + 2);
+                ctx.drawImage(mouthBuf, 0, s * sliceH, 110, sliceH + 2, anchor.mouthBoxX, anchor.mouthY + s * sliceH + dy, 110, sliceH + 2);
                 ctx.restore();
               }
             }
@@ -237,29 +270,26 @@
             ctx.save();
             ctx.globalAlpha = 0.72;
             ctx.beginPath();
-            ctx.ellipse(490, 212, 26, 5.5, 0.04, 0, Math.PI * 2);
+            ctx.ellipse(anchor.mouthX, anchor.mouthY, 26, 5.5, anchor.mouthTilt, 0, Math.PI * 2);
             ctx.clip();
-            ctx.drawImage(img, 456, 204, 68, 8, 456, 207.5, 68, 8);
-            ctx.drawImage(img, 456, 215, 68, 9, 456, 211.5, 68, 9);
+            ctx.drawImage(img, anchor.mouthSpanX, anchor.upperLipY, anchor.mouthSpanW, 8, anchor.mouthSpanX, anchor.mouthY - 4.5, anchor.mouthSpanW, 8);
+            ctx.drawImage(img, anchor.mouthSpanX, anchor.lowerLipY, anchor.mouthSpanW, 9, anchor.mouthSpanX, anchor.mouthY - 0.5, anchor.mouthSpanW, 9);
             ctx.restore();
           }
         }
 
-        // 2. Natural Eye Blinking (sampled skin lid over left (454,142) & right (524,146))
+        // 2. Natural Eye Blinking (sampled skin lid over portrait eye coordinates)
         if (blinkAmt > 0.05) {
           var alpha = Math.min(0.95, blinkAmt);
-          var eyeCoords = [
-            { x: 454, y: 142, sx: 440, sy: 129 },
-            { x: 524, y: 146, sx: 510, sy: 133 }
-          ];
+          var eyeCoords = anchor.eyes;
           for (var e = 0; e < eyeCoords.length; e++) {
             var ec = eyeCoords[e];
             ctx.save();
             ctx.globalAlpha = alpha;
             ctx.beginPath();
-            ctx.ellipse(ec.x, ec.y, 15, 7.5 * blinkAmt, 0.04, 0, Math.PI * 2);
+            ctx.ellipse(ec.x, ec.y, 15, 7.5 * blinkAmt, anchor.mouthTilt, 0, Math.PI * 2);
             ctx.clip();
-            ctx.drawImage(img, ec.sx, ec.sy, 28, 9, ec.x - 14, ec.y - 5, 28, 11);
+            ctx.drawImage(img, ec.sx, ec.sy, 28, ec.sh || 9, ec.x - 14, ec.y - 5, 28, 11);
             ctx.restore();
           }
         }
@@ -827,7 +857,8 @@
     var name = gender === "male" ? "Alex Morgan" : "Jordan Lee";
     var roleTag = gender === "male" ? "Male 3D AI Interviewer" : "Female 3D AI Interviewer";
 
-    var usePhotoStudio = gender === "female" && size !== "small" && typeof document !== "undefined";
+    var photoCfg = STUDIO_AVATARS[gender] || STUDIO_AVATARS.female;
+    var usePhotoStudio = size !== "small" && typeof document !== "undefined";
     var use3D = !usePhotoStudio && size !== "small" && typeof window.THREE !== "undefined";
 
     containerEl.innerHTML =
@@ -836,8 +867,8 @@
           ? '<canvas class="aspirex-studio-photo-canvas" aria-label="' + name + ' ASPIREX AI Interviewer"></canvas>'
           : (use3D
             ? '<canvas class="aspirex-3d-avatar-canvas" aria-label="' + name + ' 3D AI Interviewer"></canvas>'
-            : (size === "small" && gender === "female"
-              ? '<img class="aspirex-avatar-thumb" src="' + STUDIO_FEMALE_IMG_SRC + '" alt="' + name + '">'
+            : (size === "small"
+              ? '<img class="aspirex-avatar-thumb" src="' + photoCfg.src + '" alt="' + name + '">'
               : '<div class="avatar-halo"></div>' + buildAvatarSvg(gender, personality)))) +
         '<div class="avatar-voice-bars" aria-hidden="true">' +
           '<span></span><span></span><span></span><span></span><span></span><span></span><span></span>' +
@@ -855,7 +886,7 @@
     var engine3d = null;
     if (usePhotoStudio) {
       var photoCanvas = stage.querySelector(".aspirex-studio-photo-canvas");
-      engine3d = createStudioPhotoAvatar(photoCanvas, stage, personality, name, statusText, bars);
+      engine3d = createStudioPhotoAvatar(photoCanvas, stage, gender, personality, name, statusText, bars);
     } else if (use3D) {
       var canvasEl = stage.querySelector(".aspirex-3d-avatar-canvas");
       engine3d = createThreeAvatar(canvasEl, stage, gender, personality, name, statusText, bars);
