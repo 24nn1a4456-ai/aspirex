@@ -532,52 +532,57 @@ DATA.ROADMAPS = {
   "AI Engineer": {
     role: "AI & Machine Learning Engineer",
     icon: "🤖",
-    level: "Intermediate",
+    level: "Beginner to Advanced",
     duration: "10 Months",
-    desc: "Complete comprehensive learning path from Python & linear algebra to deep neural networks, transformers, and production MLOps.",
-    skills: ["Python", "NumPy", "Pandas", "Scikit-Learn", "PyTorch", "Transformers", "Docker", "FastAPI"],
+    desc: "Structured 6-level career track from Python fundamentals and mathematics to Machine Learning, Deep Learning, Generative AI/RAG, and production MLOps.",
+    skills: ["Python", "NumPy", "Pandas", "Scikit-Learn", "PyTorch", "Transformers", "RAG", "Docker", "FastAPI"],
     stages: [
       {
         title: "Python & Mathematics Foundations",
         timeframe: "Months 1-2",
-        desc: "Master Python programming, matrix operations, multivariable calculus, and statistical hypothesis testing.",
-        topics: ["Vector calculus & gradients", "Linear algebra matrix transformations", "Probability distributions & Bayes rule", "NumPy & Pandas data manipulation"],
-        resources: "ASPIREX Python Course, 3Blue1Brown Linear Algebra"
+        desc: "Build rock-solid Python programming fluency (variables, conditionals, loops, functions, collections, OOP) alongside NumPy, Pandas, linear algebra, and probability.",
+        topics: [
+          "Python fundamentals: variables, data types, conditionals & loops",
+          "Functions, scope, lists, tuples, sets & dictionaries",
+          "NumPy arrays, broadcasting & vectorized linear algebra",
+          "Pandas DataFrames & statistical probability foundations"
+        ],
+        resources: "ASPIREX Python & Java Track, 3Blue1Brown Linear Algebra"
       },
       {
         title: "Machine Learning & Scikit-Learn",
         timeframe: "Months 3-4",
-        desc: "Supervised and unsupervised algorithms, cross-validation, hyperparameter tuning, and real-world evaluation metrics.",
+        desc: "Master supervised & unsupervised algorithms, feature engineering, cross-validation, hyperparameter tuning, and production evaluation metrics.",
         topics: ["Linear & logistic regression", "Tree-based models (XGBoost, Random Forest)", "Evaluation metrics (ROC-AUC, F1-Score)", "Feature engineering & PCA"],
-        resources: "ASPIREX ML Track, Hands-on ML Book"
+        resources: "ASPIREX ML Track, Scikit-Learn User Guide"
       },
       {
         title: "Deep Learning & Neural Architectures",
         timeframe: "Months 5-6",
-        desc: "Build neural networks from scratch and master PyTorch for computer vision and sequence modeling.",
+        desc: "Design and train neural networks from scratch and in PyTorch for computer vision, sequence modeling, and transfer learning.",
         topics: ["Multi-layer perceptrons & Backprop", "Convolutional Neural Networks (CNNs)", "Transfer learning with ResNet", "Loss functions & regularization"],
         resources: "PyTorch Official Tutorials, Fast.ai"
       },
       {
-        title: "Generative AI & LLMs",
+        title: "Generative AI, Transformers & RAG",
         timeframe: "Months 7-8",
-        desc: "Transformers, self-attention, prompt engineering, vector databases, and Retrieval-Augmented Generation (RAG).",
-        topics: ["Self-attention & Transformer blocks", "Prompt design & few-shot learning", "Vector databases (Chroma, Pinecone)", "Building RAG applications"],
-        resources: "ASPIREX GenAI Course, HuggingFace Course"
+        desc: "Master Transformer self-attention, structured prompt engineering, vector databases, Retrieval-Augmented Generation (RAG), and AI Agents.",
+        topics: ["Self-attention & Transformer blocks", "Prompt design & structured JSON outputs", "Vector databases (Chroma, FAISS, Pinecone)", "Building RAG & agentic pipelines"],
+        resources: "ASPIREX AI, GenAI & Agentic AI Course, HuggingFace Course"
       },
       {
-        title: "MLOps & Cloud Deployment",
+        title: "MLOps, FastAPI & Cloud Deployment",
         timeframe: "Month 9",
-        desc: "Package models into scalable APIs, containerize with Docker, and monitor models in production.",
-        topics: ["FastAPI model serving", "Docker containerization", "CI/CD pipelines for models", "Drift monitoring"],
-        resources: "Full Stack Deep Learning"
+        desc: "Serve ML and LLM models as validated FastAPI microservices, containerize with Docker, automate CI/CD, and monitor drift in production.",
+        topics: ["FastAPI & Pydantic model serving", "Docker containerization & compose", "CI/CD pipelines for ML services", "Latency & data drift monitoring"],
+        resources: "FastAPI Docs, Docker Getting Started"
       },
       {
-        title: "Portfolio Projects & Interview Rounds",
+        title: "Capstone Projects & AI Interview Readiness",
         timeframe: "Month 10",
-        desc: "Build 2 impressive end-to-end GitHub projects and prepare for machine learning engineering interviews.",
-        topics: ["End-to-end live deployed project", "System design for ML systems", "Technical and coding mock interviews"],
-        resources: "ASPIREX AI Mock Interview"
+        desc: "Ship 2 polished end-to-end AI/ML GitHub systems with live demos and master ML System Design & technical interviews.",
+        topics: ["End-to-end live deployed AI product", "System design for ML & RAG systems", "Technical, coding & behavioral mock interviews"],
+        resources: "ASPIREX AI Mock Interview Hub"
       }
     ]
   },
@@ -1601,6 +1606,80 @@ DATA.INTERVIEWS = {
         recRoadmap: "Java Developer",
         recNote: "System Design: Scalability & Caching Handwritten Blueprint",
         recPractice: "Data Structures and Algorithms"
+      }
+    ]
+  },
+
+  "Behavioral Interview": {
+    role: "Leadership, Ownership & STAR Scenarios",
+    rolePresets: ["Software Engineer", "Product Engineering Intern", "Team Lead / Senior SDE", "Associate Developer"],
+    category: "Behavioral Interview",
+    icon: "🧠",
+    interviewer: "AI Behavioral Coach",
+    title: "Principal Engineering Manager",
+    avatar: "AI",
+    interviewType: "Behavioral",
+    intro: "Welcome! I'll evaluate your collaboration, ownership, conflict resolution, and decision-making using real behavioral scenarios.",
+    recCourse: "HR & Behavioral Questions Mastery",
+    recRoadmap: "Placement Ready",
+    recNote: "System Design: Scalability & Caching Handwritten Blueprint",
+    recPractice: "Data Structures and Algorithms",
+    questions: [
+      {
+        q: "Tell me about a time you resolved a technical disagreement within a team. How did you use data or prototypes to align everyone?",
+        category: "Conflict Resolution & Alignment",
+        difficulty: "Medium",
+        hint: "Use STAR: Situation, Task, Action, Result.",
+        keywords: ["situation", "task", "action", "result", "disagreement", "data", "compromise", "team"],
+        modelAnswer: "Describe the conflicting options, how you compared trade-offs objectively with benchmarks, aligned on a shared solution, and delivered a measurable outcome."
+      },
+      {
+        q: "Describe a situation where you took ownership of an ambiguous or failing project. What steps did you take to turn it around?",
+        category: "Ownership & Accountability",
+        difficulty: "Medium",
+        hint: "Highlight personal initiative, prioritization, and measurable impact.",
+        keywords: ["ownership", "ambiguous", "priority", "root cause", "action", "impact", "result"],
+        modelAnswer: "Explain how you identified the core blocker, broke work into clear milestones, communicated transparently with stakeholders, and prevented recurrence."
+      }
+    ]
+  },
+
+  "Mixed Interview": {
+    role: "Full-Stack Technical, Coding & Behavioral",
+    rolePresets: ["Full Stack Software Engineer", "SDE-1 Candidate", "Backend & Systems Engineer", "Frontend & Product Engineer"],
+    category: "Mixed Interview",
+    icon: "🎯",
+    interviewer: "AI Panel Lead",
+    title: "Staff Engineer & Hiring Panelist",
+    avatar: "AI",
+    interviewType: "Mixed",
+    isCoding: true,
+    intro: "This mixed round blends technical architecture, live coding problem-solving, and behavioral STAR scenarios — just like an onsite hiring loop.",
+    recCourse: "Technical Interview Masterclass",
+    recRoadmap: "Placement Ready",
+    recNote: "System Design: Scalability & Caching Handwritten Blueprint",
+    recPractice: "Data Structures and Algorithms",
+    starterTemplates: {
+      JavaScript: "// Write your solution in JavaScript\nfunction solve(input) {\n  return input;\n}\n",
+      Python: "# Write your solution in Python\ndef solve(input_data):\n    pass\n",
+      Java: "// Write your solution in Java\nclass Solution {\n    public int solve(int[] nums) { return 0; }\n}\n",
+      "C++": "// Write your solution in C++\n#include <bits/stdc++.h>\nusing namespace std;\n"
+    },
+    questions: [
+      {
+        q: "Let's start with architecture: how do you design an API and caching strategy for a high-traffic read-heavy service, and how do you avoid stale data?",
+        category: "Technical Architecture",
+        difficulty: "Medium",
+        keywords: ["cache", "redis", "ttl", "invalidation", "api", "latency", "database"],
+        modelAnswer: "Use cache-aside with Redis and bounded TTLs, invalidate cache keys after DB commit, and protect against cache stampedes."
+      },
+      {
+        q: "Now for a coding problem: given an array of integers and a target, return indices of two numbers adding up to target in O(N) time and explain edge cases.",
+        category: "Coding & Algorithms",
+        difficulty: "Easy",
+        keywords: ["hash map", "o(n)", "complement", "time complexity", "space complexity", "duplicates"],
+        starterCode: "function twoSum(nums, target) {\n  // O(N) hash map approach\n  \n}\n",
+        modelAnswer: "Store seen values and indices in a hash map; check if (target - num) exists in O(1) average lookup for O(N) overall time."
       }
     ]
   },

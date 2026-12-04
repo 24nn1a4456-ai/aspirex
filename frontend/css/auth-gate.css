@@ -1,7 +1,7 @@
 #auth-gate-overlay[aria-hidden="true"] { display: none; }
 body.auth-required > #scene,
 body.auth-required > header,
-body.auth-required > main { display: none; }
+body.auth-required > main { display: none !important; }
 
 #auth-gate-overlay {
   position: fixed;

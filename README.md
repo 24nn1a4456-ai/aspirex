@@ -14,11 +14,12 @@
 5. **Recordings**: Class recordings and technical masterclasses with direct video links.
 6. **Practice Problem Tracker**: Curated LeetCode problems (DSA, Python, SQL) with progress tracking, category filters, real-time search, and state persistence.
 7. **Mock Tests & Assessments**: Timed placement exam simulator across Aptitude, Computer Networks, Operating Systems, DBMS, SQL, and CS Fundamentals with instant question-by-question scoring and retake capabilities.
-8. **AI Mock Interview Hub**: Realistic placement interview simulator offering:
-   - Technical, HR, Core CS, and Resume-based tracks.
-   - Customizable difficulty, question count, and duration.
-   - Answer input via text or speech-to-text dictation.
-   - Rubric-based scoring (Technical, Communication, Problem Solving), model solutions, and personalized course/roadmap recommendations.
+8. **AI Mock Interview Hub**: Realistic conversational AI interview preparation module offering:
+   - **Interview Setup**: Select Job Role & Technology, Experience Level, Difficulty (`Easy`, `Medium`, `Hard`), Interview Type (`HR`, `Technical`, `Coding`, `Behavioral`, `Mixed`, plus Core CS, Resume-Based, Company-Based, and Group Discussion), Duration (`5`–`30` mins), and Male (`Alex Morgan`) or Female (`Jordan Lee`) AI Interviewer Avatar.
+   - **Interactive Talking Avatar & Voice Studio**: Out-of-the-box lip-synced SVG talking avatar (`AspirexAvatar`) with optional HeyGen LiveAvatar video upgrade, natural TTS (Gemini TTS when `GEMINI_API_KEY` is configured or natural gender-matched Web Speech Synthesis), synchronized live subtitles with active word tracking, real-time microphone Speech-to-Text (`SpeechRecognition`), live WebAudio waveform, pulsing recording indicator, natural pause detection (`Hold Thought`), voice barge-in/interruptions, Repeat Question, Mute, Camera On/Off, and network interruption recovery.
+   - **Adaptive AI Questioning & 6-Criteria Evaluation**: Asks one question at a time without repetition, evaluates each answer across Technical Correctness, Conceptual Understanding, Communication Clarity, Relevance, Problem-Solving Ability, and Completeness before proceeding, asks contextual follow-ups, and dynamically adapts difficulty up or down.
+   - **Comprehensive Final Report**: Overall score out of 100, category-wise & topic-wise performance, question-wise evaluations with suggested improved answers, strengths, weaknesses, recommended learning topics, and a 3-phase Personalized Practice Roadmap.
+   - **Privacy & Device Cleanup**: Explicit permission prompt before accessing camera/microphone, and guaranteed stopping/release of all camera tracks, microphone streams, speech synthesis, and speech recognition when the interview ends or the candidate navigates away. Raw video and audio are never saved.
 9. **Student Dashboard**: Persistent profile tracking enrolled courses, solved problem streak, mock test scores, and AI interview performance history.
 10. **Theme Toggle**: One-click light and dark mode switching with modern glassmorphism design.
 
@@ -57,42 +58,67 @@ Open **http://localhost:8080/** in your browser.
 
 ---
 
-## ⚙️ Optional Configuration: Gemini AI Key
+## ⚙️ LiveAvatar Setup
 
-ASPIREX includes a built-in semantic rubric evaluation engine that evaluates candidate answers **out-of-the-box with zero setup required**.
+The live interview room requires HeyGen LiveAvatar credentials and production avatar IDs. The provider API key stays on the backend; the browser receives only a short-lived session token.
 
-If you wish to enable live Gemini AI generation:
-1. Duplicate `.env.example` and rename it to `.env`:
+1. Copy `.env.example` to `.env`:
    ```bash
    cp .env.example .env
    ```
-2. Insert your Google Gemini API key:
+2. Set the LiveAvatar API key and the male/female avatar IDs from your HeyGen account:
    ```env
-   GEMINI_API_KEY=your_actual_gemini_api_key_here
+   LIVEAVATAR_API_KEY=your_liveavatar_api_key
+   LIVEAVATAR_SANDBOX=false
+   LIVEAVATAR_AVATAR_FEMALE=your_female_avatar_uuid
+   LIVEAVATAR_AVATAR_MALE=your_male_avatar_uuid
    ```
-3. Restart the server (`npm start`). The backend will automatically use Gemini for evaluations while keeping your API key completely secure on the server.
+   Optional default voice IDs can also be supplied:
+   ```env
+   LIVEAVATAR_VOICE_FEMALE=your_female_voice_uuid
+   LIVEAVATAR_VOICE_MALE=your_male_voice_uuid
+   ```
+3. Restart the server with `npm start`, sign in, and open the AI interview module. The candidate must grant camera access for the local preview and microphone access when starting a spoken answer.
+
+`LIVEAVATAR_SANDBOX=true` is for provider testing and supports only HeyGen's Wayne male avatar; it cannot provide the female interviewer. Production avatar IDs are required for both interviewer options. The LiveAvatar Web SDK is loaded from a pinned CDN version in `frontend/index.html`; no client-side API secret or additional SDK install is needed.
+
+The interview evaluation engine can use `GEMINI_API_KEY` for generated adaptive evaluation. Without Gemini, ASPIREX uses its built-in semantic rubric engine. Configure Gemini separately if needed:
+```env
+GEMINI_API_KEY=your_gemini_api_key
+```
 
 ---
 
 ## 📁 Project Structure
 
 ```text
-aspirex-Shared/
-├── assets/
-│   └── favicon.svg           # Application SVG logo and favicon
-├── css/
-│   └── style.css             # Complete design system, glassmorphism & responsive styles
-├── js/
-│   ├── app.js                # Core single-page router, controllers, state & AI interview logic
-│   ├── data.js               # Central course catalog, questions, practice trackers & roadmaps
-│   └── scene.js              # Three.js 3D animated robot character
-├── index.html                # Main HTML markup containing all 10 application views
-├── package.json              # Project definition & launch scripts
-├── server.js                 # Production-ready backend server (static assets & AI proxy)
-├── supabase_schema.sql       # Optional PostgreSQL / Supabase schema for cloud storage
-├── .env.example              # Template for backend environment variables
-├── .gitignore                # Git exclusions (credentials, node_modules)
-└── README.md                 # Project documentation
+aspirex-main/
+├── backend/
+│   ├── server.js               # HTTP server, auth, AI proxy, static assets & session APIs
+│   ├── interview-agent.js      # Adaptive questioning, 6-criteria evaluation & roadmap engine
+│   ├── interview-models.js     # Normalized models & validation for sessions, questions, responses, scores, reports & history
+│   ├── supabase_schema.sql     # PostgreSQL / Supabase schema with RLS policies
+│   └── tests/
+│       └── interview.test.js   # Automated API & media cleanup lifecycle tests
+├── frontend/
+│   ├── assets/                 # Logos, favicon, QR & study notes
+│   ├── css/style.css           # Design system, studio, subtitles, waveform & responsive styles
+│   ├── js/
+│   │   ├── app.js              # SPA router, auth, configuration UI & dashboard
+│   │   ├── data.js             # Courses, practice trackers & interview tracks
+│   │   ├── interview-avatar.js # Lip-synced male & female talking SVG avatar
+│   │   ├── interview-voice-engine.js # WebAudio VAD, TTS, STT & strict track cleanup
+│   │   └── interview-studio.js # Conversational room, subtitles, waveform & final report
+│   └── index.html              # Single-page markup
+├── .env.example                # Backend environment template (API keys stay server-side)
+├── package.json                # Launch & test scripts (`npm start`, `npm test`)
+└── README.md                   # Project documentation
+```
+
+### Running Tests
+
+```bash
+npm test
 ```
 
 ---

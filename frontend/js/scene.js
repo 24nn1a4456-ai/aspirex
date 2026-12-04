@@ -250,8 +250,9 @@
 
       ring.rotation.z = t;
 
+      var authLocked = document.body.classList.contains("auth-required");
       var cur = window._currentTab || "home";
-      var op = cur === "home" ? Math.max(0, 1 - scrollY / (innerHeight * 0.5)) : 0;
+      var op = (!authLocked && cur === "home") ? Math.max(0, 1 - scrollY / (innerHeight * 0.5)) : 0;
       cv.style.opacity = op;
       cv.style.display = op > 0.005 ? "block" : "none";
       cv.style.visibility = op > 0.005 ? "visible" : "hidden";

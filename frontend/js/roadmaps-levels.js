@@ -12,44 +12,48 @@
         icon: "🐍",
         difficulty: "Beginner",
         estimatedTime: "45-60 Hours",
-        skillsGained: ["Python 3", "NumPy", "Pandas", "Linear Algebra", "Probability & Stats"],
-        expectedOutcome: "Write clean Python data pipelines, perform vectorized matrix math with NumPy, and analyze datasets using Pandas and statistical tests.",
+        skillsGained: ["Python 3", "Data Structures", "OOP", "NumPy", "Pandas", "Linear Algebra", "Probability & Stats"],
+        expectedOutcome: "Write clean modular Python programs using functions, collections, and OOP, perform vectorized matrix math with NumPy, and analyze datasets using Pandas and statistical tests.",
         whatToLearn: [
-          "Python basics: variables, data types, loops, functions & list comprehensions",
-          "Object-oriented Python & virtual environments",
-          "NumPy arrays, broadcasting, and vectorized matrix operations",
-          "Pandas DataFrames, indexing, grouping, and missing-data handling",
-          "Linear algebra: vectors, dot products, matrix multiplication, eigenvalues",
-          "Probability & statistics: Bayes theorem, distributions, mean/variance, hypothesis testing"
+          "Python fundamentals: syntax, variables, data types & type casting",
+          "Conditional statements (if/elif/else) and loops (for, while, comprehensions)",
+          "Functions, parameters, return values, lambda & modular code",
+          "Core collections: lists, tuples, sets, and dictionaries",
+          "Object-oriented Python, file handling & virtual environments (venv/pip)",
+          "NumPy arrays, broadcasting, and vectorized linear algebra (vectors, dot products, matrices)",
+          "Pandas DataFrames, data cleaning, probability distributions, Bayes theorem & hypothesis testing"
         ],
         learningOrder: [
-          "1. Master Python syntax, functions, and data structures (lists, dicts, sets).",
-          "2. Learn NumPy array creation, slicing, and linear algebra operations.",
-          "3. Practice Pandas DataFrame cleaning, filtering, and aggregation.",
-          "4. Study vectors, matrices, and gradients (3Blue1Brown visual intuition).",
-          "5. Learn probability distributions, Bayes rule, and statistical testing."
+          "1. Master Python fundamentals: variables, data types, conditionals, and loops.",
+          "2. Practice writing reusable functions and working with lists, tuples, sets, and dicts.",
+          "3. Learn OOP classes, error handling, and virtual environments.",
+          "4. Build vectorized array & linear algebra fluency with NumPy.",
+          "5. Clean and summarize real CSV datasets with Pandas.",
+          "6. Study probability distributions, Bayes rule, and statistical hypothesis testing."
         ],
         resourceLinks: [
-          { type: "Course", title: "ASPIREX Python & Data Foundations", url: "#courses" },
+          { type: "Course", title: "ASPIREX Python and Java Track", url: "#course-detail?id=python-and-java" },
+          { type: "Docs", title: "Python 3 Official Tutorial", url: "https://docs.python.org/3/tutorial/" },
           { type: "Docs", title: "NumPy & Pandas Official Quickstart", url: "https://numpy.org/doc/stable/user/quickstart.html" },
           { type: "Video", title: "3Blue1Brown: Essence of Linear Algebra", url: "https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab" },
-          { type: "Notes", title: "ASPIREX Python & Math Notes", url: "#notes" }
+          { type: "Notes", title: "ASPIREX Study Notes", url: "#notes" }
         ],
         practiceSuggestions: [
-          { type: "Coding", title: "Python & NumPy Matrix Exercises", desc: "Implement dot product, cosine similarity, and z-score normalization from scratch." },
-          { type: "MCQ", title: "Linear Algebra & Probability Quiz", desc: "Solve 15 conceptual MCQs on Bayes rule, variance, and matrix rank." },
+          { type: "Coding", title: "Python Collections & Function Drills", desc: "Solve 15 exercises using list/dict comprehensions, sets, and reusable helper functions." },
+          { type: "Coding", title: "NumPy Matrix Exercises", desc: "Implement dot product, cosine similarity, and z-score normalization from scratch." },
+          { type: "MCQ", title: "Linear Algebra & Probability Quiz", desc: "Solve conceptual MCQs on Bayes rule, variance, and matrix rank." },
           { type: "Challenge", title: "Pandas Exploratory Data Cleaning", desc: "Clean a messy CSV dataset with missing values and compute group-by summaries." }
         ],
         miniProjects: [
-          { title: "Student Performance Statistical Analyzer", desc: "Load a student grades CSV with Pandas, compute distributions, correlations, and visualize insights.", deliverables: "Jupyter notebook + summary stats script" },
-          { title: "NumPy Linear Algebra Toolkit", desc: "Build a pure-NumPy script that solves linear systems and computes PCA projections.", deliverables: "Python module with unit tests" }
+          { title: "Student Performance Statistical Analyzer", desc: "Load a student grades CSV with Pandas, compute distributions, correlations, and clean summary insights.", deliverables: "Jupyter notebook + summary stats script" },
+          { title: "NumPy Linear Algebra Toolkit", desc: "Build a pure-NumPy Python module that computes cosine similarity, projections, and linear transforms.", deliverables: "Python module with unit tests" }
         ],
         assessment: [
+          { q: "Which Python collection stores unique unordered elements and supports fast membership checks?", options: ["list", "tuple", "set", "string"], answer: 2, explanation: "A Python set stores unique hashable elements with O(1) average lookup time." },
           { q: "Which NumPy operation computes the dot product of two 1D arrays a and b?", options: ["a * b", "np.dot(a, b)", "np.add(a, b)", "np.concat(a, b)"], answer: 1, explanation: "np.dot(a, b) (or a @ b) computes the dot product, whereas a * b performs element-wise multiplication." },
           { q: "In Pandas, which method removes rows containing missing (NaN) values?", options: ["df.fillna()", "df.dropna()", "df.isnull()", "df.remove_na()"], answer: 1, explanation: "df.dropna() drops rows (or columns with axis=1) that contain NaN values." },
           { q: "What does Bayes' Theorem calculate?", options: ["Matrix determinant", "Conditional probability P(A|B) using prior & likelihood", "Mean squared error", "Euclidean distance"], answer: 1, explanation: "Bayes' Theorem updates the prior probability P(A) to posterior P(A|B) given evidence B." },
-          { q: "Why is vectorization in NumPy faster than Python for-loops?", options: ["It uses HTML workers", "It executes contiguous C-level loops without Python interpreter overhead", "It skips floating point math", "It runs only on GPUs"], answer: 1, explanation: "NumPy delegates array operations to compiled C routines over contiguous memory blocks." },
-          { q: "If a dataset has a few extreme high outliers, which measure of center is more robust?", options: ["Mean", "Median", "Range", "Variance"], answer: 1, explanation: "The median depends on middle rank rather than magnitude, making it robust to outliers." }
+          { q: "Why is vectorization in NumPy faster than Python for-loops?", options: ["It uses HTML workers", "It executes contiguous C-level loops without Python interpreter overhead", "It skips floating point math", "It runs only on GPUs"], answer: 1, explanation: "NumPy delegates array operations to compiled C routines over contiguous memory blocks." }
         ]
       },
       {
@@ -73,10 +77,10 @@
           "5. Use Scikit-Learn Pipelines, GridSearchCV, and ROC-AUC metrics."
         ],
         resourceLinks: [
-          { type: "Course", title: "ASPIREX AI & ML Mastery Course", url: "#course-detail?id=ai-ml-mastery" },
+          { type: "Course", title: "ASPIREX AI, GenAI & Agentic AI", url: "#course-detail?id=ai-genai-agentic-ai" },
           { type: "Docs", title: "Scikit-Learn User Guide", url: "https://scikit-learn.org/stable/user_guide.html" },
           { type: "Practice", title: "ASPIREX Python & ML Coding Practice", url: "#practice" },
-          { type: "Notes", title: "ML Algorithms & Metrics Notes", url: "#notes" }
+          { type: "Notes", title: "ASPIREX Study Notes", url: "#notes" }
         ],
         practiceSuggestions: [
           { type: "Coding", title: "Scikit-Learn Pipeline Builder", desc: "Create a Pipeline with StandardScaler and LogisticRegression on an imbalanced dataset." },
@@ -118,8 +122,8 @@
         resourceLinks: [
           { type: "Docs", title: "PyTorch Official 60-Minute Blitz", url: "https://pytorch.org/tutorials/beginner/deep_learning_60min_blitz.html" },
           { type: "Course", title: "Fast.ai Practical Deep Learning", url: "https://course.fast.ai/" },
-          { type: "Course", title: "ASPIREX AI & ML Track", url: "#course-detail?id=ai-ml-mastery" },
-          { type: "Notes", title: "Deep Learning Quick Revision Notes", url: "#notes" }
+          { type: "Course", title: "ASPIREX AI, GenAI & Agentic AI", url: "#course-detail?id=ai-genai-agentic-ai" },
+          { type: "Notes", title: "ASPIREX Study Notes", url: "#notes" }
         ],
         practiceSuggestions: [
           { type: "Coding", title: "PyTorch Training Loop from Scratch", desc: "Write a clean train/eval loop with loss tracking and early stopping." },
@@ -142,7 +146,7 @@
         icon: "✨",
         difficulty: "Intermediate",
         estimatedTime: "50-60 Hours",
-        skillsGained: ["Transformers", "LLMs", "Prompt Engineering", "Embeddings", "RAG", "LangChain"],
+        skillsGained: ["Transformers", "LLMs", "Prompt Engineering", "Embeddings", "RAG", "Agentic AI"],
         expectedOutcome: "Build production Retrieval-Augmented Generation (RAG) and LLM applications with structured prompting and vector search.",
         whatToLearn: [
           "Transformer architecture: tokenization, embeddings, and self-attention",
@@ -159,10 +163,10 @@
           "5. Add memory, citations, and hallucination guardrails."
         ],
         resourceLinks: [
-          { type: "Course", title: "ASPIREX Generative AI & LLM Course", url: "#course-detail?id=gen-ai-llm" },
+          { type: "Course", title: "ASPIREX AI, GenAI & Agentic AI", url: "#course-detail?id=ai-genai-agentic-ai" },
           { type: "Course", title: "Hugging Face LLM Course", url: "https://huggingface.co/learn/nlp-course" },
           { type: "Docs", title: "Google Gemini API Documentation", url: "https://ai.google.dev/docs" },
-          { type: "Notes", title: "Transformers & RAG Notes", url: "#notes" }
+          { type: "Notes", title: "ASPIREX Study Notes", url: "#notes" }
         ],
         practiceSuggestions: [
           { type: "Coding", title: "Semantic Search with Embeddings", desc: "Embed 50 FAQ paragraphs and rank top-3 matches using cosine similarity." },
@@ -203,6 +207,7 @@
         resourceLinks: [
           { type: "Docs", title: "FastAPI Official Documentation", url: "https://fastapi.tiangolo.com/" },
           { type: "Docs", title: "Docker Getting Started Guide", url: "https://docs.docker.com/get-started/" },
+          { type: "Course", title: "ASPIREX DevOps Fundamentals", url: "#course-detail?id=devops-fundamentals" },
           { type: "Course", title: "Full Stack Deep Learning (Deployment)", url: "https://fullstackdeeplearning.com/" }
         ],
         practiceSuggestions: [
@@ -241,7 +246,7 @@
         resourceLinks: [
           { type: "Practice", title: "ASPIREX AI Mock Interview Hub", url: "#mockinterview" },
           { type: "Practice", title: "ASPIREX Mock Tests", url: "#mocktests" },
-          { type: "Course", title: "ASPIREX Placement & System Design", url: "#courses" }
+          { type: "Course", title: "ASPIREX Placement Preparation", url: "#course-detail?id=placement-preparation" }
         ],
         practiceSuggestions: [
           { type: "Challenge", title: "ML System Design Whiteboard", desc: "Design a YouTube video recommendation pipeline from candidate generation to ranking." },

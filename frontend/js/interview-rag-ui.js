@@ -21,7 +21,7 @@
     }
   }
 
-  function speakText(text, onStart, onEnd) {
+  function speakText(text, settings, onStart, onBoundary, onEnd) {
     if (!("speechSynthesis" in window) || !text) {
       if (onEnd) onEnd();
       return;
@@ -29,14 +29,29 @@
     try {
       window.speechSynthesis.cancel();
       var utter = new SpeechSynthesisUtterance(String(text));
-      utter.rate = 1.02;
-      utter.pitch = 1.08;
+      settings = settings || {};
+      var gender = settings.interviewerVoiceId === "Puck" || settings.interviewerGender === "male" ? "male" : "female";
+      utter.rate = Math.min(1.2, Math.max(0.8, Number(settings.speakingSpeed) || 1));
+      var personalityPitch = settings.interviewerPersonality === "friendly" ? 0.08
+        : settings.interviewerPersonality === "strict-corporate" ? -0.05 : 0;
+      utter.pitch = Math.min(2, Math.max(0.5, (gender === "male" ? 0.88 : 1.08) + personalityPitch));
       var voices = window.speechSynthesis.getVoices() || [];
+      var voicePattern = gender === "male"
+        ? /male|david|mark|guy|daniel|alex|aaron|fred|jorge|tom/i
+        : /female|zira|samantha|victoria|karen|susan|ava|jenny|aria|serena|google.*us english/i;
+      var oppositeVoicePattern = gender === "male"
+        ? /female|zira|samantha|victoria|karen|susan|ava|jenny|aria|serena/i
+        : /male|david|mark|guy|daniel|aaron|fred|jorge|tom/i;
       var preferred = voices.find(function (v) {
-        return /en/i.test(v.lang) && /female|zira|samantha|google|natural/i.test(v.name);
+        return /en/i.test(v.lang) && voicePattern.test(v.name);
+      }) || voices.find(function (v) {
+        return /en/i.test(v.lang) && !oppositeVoicePattern.test(v.name);
       }) || voices.find(function (v) { return /en/i.test(v.lang); });
       if (preferred) utter.voice = preferred;
       utter.onstart = function () { if (onStart) onStart(); };
+      utter.onboundary = function (event) {
+        if (onBoundary) onBoundary(String(text).slice(event.charIndex || 0, (event.charIndex || 0) + (event.charLength || 1)));
+      };
       utter.onend = function () { if (onEnd) onEnd(); };
       utter.onerror = function () { if (onEnd) onEnd(); };
       window.speechSynthesis.speak(utter);
@@ -265,62 +280,78 @@
   function renderAnimeInterviewer(containerEl, opts) {
     if (!containerEl) return;
     opts = opts || {};
+    var gender = opts.avatarId === "male-professional-v1" || opts.gender === "male" ? "male" : "female";
+    var isMale = gender === "male";
+    var avatarMarkup =
+      '<div class="anime-avatar-stage" data-gender="' + gender + '">' +
+        '<svg class="anime-svg" viewBox="0 0 180 180" role="img" aria-label="' + (isMale ? "Male" : "Female") + ' AI interviewer avatar" xmlns="http://www.w3.org/2000/svg">' +
+          '<circle cx="90" cy="90" r="86" fill="#201a3b" stroke="#a78bfa" stroke-width="3"/>' +
+          '<path d="M30 170 C35 128 145 128 150 170 Z" fill="' + (isMale ? "#243b68" : "#513a7c") + '"/>' +
+          '<path d="M68 130 L90 151 L112 130 L106 170 L74 170 Z" fill="#f8fafc"/>' +
+          (isMale
+            ? '<path d="M47 86 C42 51 59 31 90 31 C121 31 138 51 133 86 L126 119 C119 130 111 134 104 135 L105 121 C114 114 120 102 120 84 C120 60 107 49 90 49 C72 49 60 61 60 84 C60 102 66 114 75 121 L76 135 C63 132 53 124 50 114 Z" fill="#211a2d"/>'
+            : '<path d="M46 88 C39 48 60 27 91 27 C126 27 143 52 134 94 L130 142 C123 153 113 158 109 158 L112 119 C121 108 124 94 121 77 C117 57 105 48 90 48 C71 48 59 61 58 79 C56 96 62 110 70 119 L72 158 C61 155 52 149 48 139 Z" fill="#211a2d"/>') +
+          '<ellipse cx="90" cy="86" rx="33" ry="38" fill="#f3d4c2"/>' +
+          (isMale
+            ? '<path d="M56 75 C63 49 117 45 124 75 C112 63 101 61 90 66 C80 60 67 64 56 75 Z" fill="#211a2d"/>'
+            : '<path d="M54 74 C61 46 119 45 127 75 C115 63 103 60 90 66 C78 61 65 64 54 74 Z" fill="#211a2d"/>') +
+          '<path class="anime-brows" d="M65 78 Q76 72 84 78 M96 78 Q105 72 115 78" fill="none" stroke="#40304b" stroke-width="3" stroke-linecap="round"/>' +
+          '<g class="anime-eyes"><ellipse cx="75" cy="87" rx="5.5" ry="6.5" fill="#241b35"/><ellipse cx="105" cy="87" rx="5.5" ry="6.5" fill="#241b35"/>' +
+          '<circle cx="77" cy="85" r="1.8" fill="#fff"/><circle cx="107" cy="85" r="1.8" fill="#fff"/></g>' +
+          (isMale ? '<path d="M62 102 Q90 143 118 102 Q114 127 90 130 Q67 127 62 102 Z" fill="#49333a"/>' : '') +
+          '<ellipse class="anime-mouth" cx="90" cy="108" rx="6" ry="2" fill="#9c3d53"/>' +
+          '<path d="M82 116 Q90 120 98 116" fill="none" stroke="#9c3d53" stroke-width="1.5" stroke-linecap="round"/>' +
+        '</svg><div class="anime-wave"><span></span><span></span><span></span><span></span><span></span></div>' +
+      '</div>';
+    if (opts.previewOnly) {
+      containerEl.innerHTML = avatarMarkup;
+      return;
+    }
     containerEl.innerHTML =
-      '<div class="anime-interviewer-card" id="anime-interviewer-card">' +
-        '<div class="anime-avatar-stage" id="anime-avatar-stage">' +
-          '<svg class="anime-svg" viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">' +
-            '<defs>' +
-              '<linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0f3d3e"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>' +
-              '<linearGradient id="hairGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#1e1b4b"/></linearGradient>' +
-            '</defs>' +
-            '<circle cx="90" cy="90" r="86" fill="url(#bgGrad)" stroke="#2dd4bf" stroke-width="3"/>' +
-            '<path d="M35 165 C40 128, 140 128, 145 165 Z" fill="#0f766e"/>' +
-            '<path d="M75 130 L90 148 L105 130 Z" fill="#f8fafc"/>' +
-            '<path d="M44 84 C42 42, 138 42, 136 84 C140 105, 134 128, 124 134 C126 105, 54 105, 56 134 C46 128, 40 105, 44 84 Z" fill="url(#hairGrad)"/>' +
-            '<ellipse cx="90" cy="88" rx="34" ry="38" fill="#fde6d8"/>' +
-            '<path d="M52 74 C60 50, 120 50, 128 74 C116 60, 98 58, 90 66 C82 58, 64 60, 52 74 Z" fill="url(#hairGrad)"/>' +
-            '<g class="anime-eyes">' +
-              '<ellipse cx="75" cy="86" rx="6.5" ry="7.5" fill="#1e1b4b"/>' +
-              '<ellipse cx="105" cy="86" rx="6.5" ry="7.5" fill="#1e1b4b"/>' +
-              '<circle cx="77" cy="83.5" r="2.2" fill="#ffffff"/>' +
-              '<circle cx="107" cy="83.5" r="2.2" fill="#ffffff"/>' +
-            '</g>' +
-            '<ellipse cx="66" cy="96" rx="5" ry="2.5" fill="#fca5a5" opacity="0.55"/>' +
-            '<ellipse cx="114" cy="96" rx="5" ry="2.5" fill="#fca5a5" opacity="0.55"/>' +
-            '<ellipse id="anime-mouth" class="anime-mouth" cx="90" cy="108" rx="6" ry="2.5" fill="#be123c"/>' +
-          '</svg>' +
-          '<div class="anime-wave" id="anime-wave"><span></span><span></span><span></span><span></span><span></span></div>' +
-        '</div>' +
+      '<div class="anime-interviewer-card">' +
+        avatarMarkup +
         '<div class="anime-controls">' +
-          '<div class="anime-badge" id="anime-status-badge">🤖 AI Interviewer Ready</div>' +
+          '<div class="anime-badge">🤖 AI Interviewer · Ready</div>' +
           '<div class="anime-btn-row">' +
-            '<button type="button" class="btn g" id="anime-replay-btn" style="padding:6px 12px;font-size:0.8rem">🔊 Read Question</button>' +
-            '<button type="button" class="btn p" id="anime-listen-btn" style="padding:6px 12px;font-size:0.8rem">🎙️ Speak Answer</button>' +
+            '<button type="button" class="btn g anime-replay-btn" style="padding:6px 12px;font-size:0.8rem">🔊 Read Question</button>' +
+            '<button type="button" class="btn p anime-listen-btn" style="padding:6px 12px;font-size:0.8rem">🎙️ Speak Answer</button>' +
           '</div>' +
         '</div>' +
       '</div>';
 
-    var stage = document.getElementById("anime-avatar-stage");
-    var badge = document.getElementById("anime-status-badge");
-    var replayBtn = document.getElementById("anime-replay-btn");
-    var listenBtn = document.getElementById("anime-listen-btn");
+    var stage = containerEl.querySelector(".anime-avatar-stage");
+    var badge = containerEl.querySelector(".anime-badge");
+    var replayBtn = containerEl.querySelector(".anime-replay-btn");
+    var listenBtn = containerEl.querySelector(".anime-listen-btn");
+    var personality = ["professional", "friendly", "strict-corporate"].indexOf(opts.personality) >= 0
+      ? opts.personality
+      : "professional";
+    stage.classList.add("personality-" + personality);
+    stage.classList.add("is-listening");
 
     function setSpeaking(speaking) {
       if (speaking) {
         stage.classList.add("is-speaking");
-        badge.textContent = "🗣️ Reading question aloud...";
+        stage.classList.remove("is-listening", "is-thinking");
+        badge.textContent = "🗣️ " + (isMale ? "Alex Morgan" : "Jordan Lee") + " is speaking";
       } else {
         stage.classList.remove("is-speaking");
-        badge.textContent = "🤖 Listening / Ready for your answer";
+        stage.classList.add("is-listening");
+        badge.textContent = "🎙️ Listening / Ready for your answer";
       }
     }
 
     replayBtn.onclick = function () {
-      speakText(opts.questionText || "", function () { setSpeaking(true); }, function () { setSpeaking(false); });
+      if (opts.onSpeak) opts.onSpeak(opts.questionText || "");
+      else speakText(opts.questionText || "", opts, function () { setSpeaking(true); }, null, function () { setSpeaking(false); });
     };
 
     var listening = false;
     listenBtn.onclick = function () {
+      if (opts.onListen) {
+        opts.onListen();
+        return;
+      }
       if (!listening) {
         listening = true;
         listenBtn.textContent = "⏹️ Stop Listening";
@@ -345,7 +376,8 @@
     };
 
     if (opts.autoSpeak && opts.questionText) {
-      speakText(opts.questionText, function () { setSpeaking(true); }, function () { setSpeaking(false); });
+      if (opts.onSpeak) opts.onSpeak(opts.questionText);
+      else speakText(opts.questionText, opts, function () { setSpeaking(true); }, null, function () { setSpeaking(false); });
     }
   }
 
@@ -477,7 +509,7 @@
     openDeviceCheckLobby: openDeviceCheckLobby,
     renderAnimeInterviewer: renderAnimeInterviewer,
     renderPerformanceReport: renderPerformanceReport,
-    speakText: speakText,
+    speak: speakText,
     stopListening: stopListening
   };
 })();

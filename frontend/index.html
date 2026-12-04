@@ -13,8 +13,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=5">
-  <link rel="stylesheet" href="css/auth-gate.css?v=2">
+  <link rel="stylesheet" href="css/style.css?v=8">
+  <link rel="stylesheet" href="css/auth-gate.css?v=3">
 </head>
 <body class="auth-required">
 
@@ -290,7 +290,7 @@
 </main>
 
 <!-- Dedicated authentication page; visible until the initial session check completes. -->
-<div id="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" aria-hidden="true" style="display:none">
+<div id="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" aria-hidden="true">
   <div id="auth-gate-inner">
     <div class="auth-brand">
       <img src="assets/aspirex-logo.svg" alt="ASPIREX">
@@ -339,11 +339,15 @@
 
 <!-- ─── Scripts ───────────────────────────── -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="js/data.js?v=4"></script>
+<script src="js/data.js?v=6"></script>
 <script src="js/courses-catalog-override.js"></script>
-<script src="js/roadmaps-levels.js?v=1"></script>
-<script src="js/scene.js?v=3"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/roadmaps-levels.js?v=2"></script>
+<script src="js/scene.js?v=4"></script>
+<script src="js/interview-avatar.js?v=3"></script>
+<script src="js/interview-voice-engine.js?v=3"></script>
+<script src="js/interview-studio.js?v=5"></script>
+<script src="js/interview-rag-ui.js?v=2"></script>
+<script src="js/app.js?v=14"></script>
 
 <!-- Counter animation for stats -->
 <script>
@@ -418,6 +422,5 @@
     }
   });
 </script>
-<script src="js/interview-rag-ui.js"></script>
 </body>
 </html>

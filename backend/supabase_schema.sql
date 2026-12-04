@@ -275,6 +275,173 @@ create policy "Students can delete only their own AI interview attempts"
   on public.ai_interview_attempts for delete
   using (auth.uid() = user_id);
 
+-- ====================================================================
+-- 6c. Normalized AI Interview Preparation Tables (Strict RLS)
+-- ====================================================================
+create table if not exists public.interview_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  interview_type text not null check (interview_type in ('HR', 'Technical', 'Coding', 'Behavioral', 'Mixed')),
+  track text not null,
+  role text not null,
+  technology text default '',
+  experience_level text default '',
+  difficulty text default 'Medium' check (difficulty in ('Easy', 'Medium', 'Hard')),
+  adaptive_difficulty text default 'Medium' check (adaptive_difficulty in ('Easy', 'Medium', 'Hard')),
+  duration_minutes integer not null default 15,
+  duration_seconds integer not null default 900,
+  remaining_seconds integer not null default 900,
+  avatar_gender text not null default 'female' check (avatar_gender in ('male', 'female')),
+  interviewer_name text not null default 'Jordan Lee',
+  interviewer_personality text not null default 'professional',
+  status text not null default 'active' check (status in ('active', 'paused', 'ended')),
+  phase text not null default 'greeting' check (phase in ('greeting', 'questioning', 'ended')),
+  transcript jsonb default '[]'::jsonb,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  ended_at timestamptz
+);
+
+create index if not exists idx_interview_sessions_user_id on public.interview_sessions(user_id);
+
+create table if not exists public.interview_questions (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references public.interview_sessions(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  order_index integer not null default 1,
+  interview_type text not null,
+  topic text not null,
+  difficulty text not null default 'Medium',
+  question_text text not null,
+  is_follow_up boolean default false,
+  parent_question_id uuid references public.interview_questions(id) on delete set null,
+  follow_up_depth integer default 0,
+  is_coding boolean default false,
+  starter_code text,
+  keywords jsonb default '[]'::jsonb,
+  model_answer text default '',
+  asked_at timestamptz default now()
+);
+
+create index if not exists idx_interview_questions_session_id on public.interview_questions(session_id);
+
+create table if not exists public.candidate_responses (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references public.interview_sessions(id) on delete cascade,
+  question_id uuid references public.interview_questions(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  transcript_text text not null default '',
+  code_text text default '',
+  input_mode text default 'Live Voice Conversation',
+  word_count integer default 0,
+  created_at timestamptz default now()
+);
+
+create index if not exists idx_candidate_responses_session_id on public.candidate_responses(session_id);
+
+create table if not exists public.evaluation_scores (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references public.interview_sessions(id) on delete cascade,
+  question_id uuid references public.interview_questions(id) on delete cascade,
+  response_id uuid references public.candidate_responses(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  technical_correctness numeric(4, 1) not null,
+  conceptual_understanding numeric(4, 1) not null,
+  communication_clarity numeric(4, 1) not null,
+  relevance numeric(4, 1) not null,
+  problem_solving_ability numeric(4, 1) not null,
+  completeness numeric(4, 1) not null,
+  overall_score10 numeric(4, 1) not null,
+  score100 integer not null check (score100 >= 0 and score100 <= 100),
+  verdict text not null check (verdict in ('correct', 'partially_correct', 'incorrect')),
+  strengths jsonb default '[]'::jsonb,
+  weaknesses jsonb default '[]'::jsonb,
+  suggested_improved_answer text default '',
+  explanation text default '',
+  recommended_topics jsonb default '[]'::jsonb,
+  evaluation_source text default 'local-adaptive',
+  created_at timestamptz default now()
+);
+
+create index if not exists idx_evaluation_scores_session_id on public.evaluation_scores(session_id);
+
+create table if not exists public.interview_reports (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid unique not null references public.interview_sessions(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  overall_score100 integer not null check (overall_score100 >= 0 and overall_score100 <= 100),
+  overall_score10 numeric(4, 1) not null,
+  grade text not null,
+  category_wise_performance jsonb default '{}'::jsonb,
+  topic_wise_performance jsonb default '[]'::jsonb,
+  question_evaluations jsonb default '[]'::jsonb,
+  strengths jsonb default '[]'::jsonb,
+  weaknesses jsonb default '[]'::jsonb,
+  suggested_improved_answers jsonb default '[]'::jsonb,
+  recommended_learning_topics jsonb default '[]'::jsonb,
+  practice_roadmap jsonb default '{}'::jsonb,
+  duration_used_sec integer default 0,
+  generated_at timestamptz default now()
+);
+
+create index if not exists idx_interview_reports_user_id on public.interview_reports(user_id);
+
+create table if not exists public.interview_history (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  session_id uuid references public.interview_sessions(id) on delete set null,
+  report_id uuid references public.interview_reports(id) on delete set null,
+  interview_type text not null,
+  role text not null,
+  technology text default '',
+  experience_level text default '',
+  difficulty text default 'Medium',
+  overall_score100 integer not null check (overall_score100 >= 0 and overall_score100 <= 100),
+  grade text default '',
+  evaluated_count integer default 0,
+  duration_used_sec integer default 0,
+  created_at timestamptz default now()
+);
+
+create index if not exists idx_interview_history_user_id on public.interview_history(user_id);
+
+alter table public.interview_sessions enable row level security;
+alter table public.interview_questions enable row level security;
+alter table public.candidate_responses enable row level security;
+alter table public.evaluation_scores enable row level security;
+alter table public.interview_reports enable row level security;
+alter table public.interview_history enable row level security;
+
+create policy "Students manage own interview sessions"
+  on public.interview_sessions for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
+create policy "Students manage own interview questions"
+  on public.interview_questions for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
+create policy "Students manage own candidate responses"
+  on public.candidate_responses for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
+create policy "Students manage own evaluation scores"
+  on public.evaluation_scores for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
+create policy "Students manage own interview reports"
+  on public.interview_reports for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
+create policy "Students manage own interview history"
+  on public.interview_history for all
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id);
+
 -- NOTES Policies
 -- Anyone (students, visitors) can view and download handwritten notes
 create policy "Students and visitors can view handwritten notes"

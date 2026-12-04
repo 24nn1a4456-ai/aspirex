@@ -4,13 +4,24 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const interviewAgent = require('./interview-agent');
+const interviewModels = require('./interview-models');
 
 const ROOT = path.resolve(__dirname, '..');
 const FRONTEND_DIR = path.join(ROOT, 'frontend');
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.join(ROOT, '.data');
-const DB_PATH = path.join(DATA_DIR, 'cc_db.local.json');
+const DB_PATH = process.env.ASPIREX_DB_PATH ? path.resolve(process.env.ASPIREX_DB_PATH) : path.join(DATA_DIR, 'cc_db.local.json');
+const DB_DIR = path.dirname(DB_PATH);
 const COURSE_IDS = new Set([
+  'programming-fundamentals',
+  'python-and-java',
+  'core-computer-science',
+  'ai-genai-agentic-ai',
+  'data-engineering',
+  'devops-fundamentals',
+  'agile-development',
+  'placement-preparation',
   'ai-ml-mastery',
   'dsa-interview-prep',
   'java-backend-dev',
@@ -71,14 +82,19 @@ const MIME_TYPES = {
 
 // ── Local Persistent Per-Student Store ──
 function ensureDb() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_DIR)) {
+    fs.mkdirSync(DB_DIR, { recursive: true });
   }
   if (!fs.existsSync(DB_PATH)) {
     const initial = {
       secret: ENV.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
       users: {},
-      interviews: []
+      interviews: [],
+      interviewSessions: {},
+      interviewQuestions: {},
+      candidateResponses: {},
+      evaluationScores: {},
+      interviewReports: {}
     };
     fs.writeFileSync(DB_PATH, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
@@ -112,6 +128,13 @@ function ensureDb() {
   } else if (!Array.isArray(parsed.interviews)) {
     throw new Error('Local database has an invalid interviews collection.');
   }
+  if (!Object.prototype.hasOwnProperty.call(parsed, 'interviewSessions') || !parsed.interviewSessions || typeof parsed.interviewSessions !== 'object' || Array.isArray(parsed.interviewSessions)) {
+    parsed.interviewSessions = {};
+    changed = true;
+  }
+  if (interviewModels.ensureInterviewCollections(parsed)) {
+    changed = true;
+  }
   if (changed) writeDb(parsed);
   return parsed;
 }
@@ -121,7 +144,7 @@ function readDb() {
 }
 
 function writeDb(db) {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
   const tmpPath = DB_PATH + '.tmp';
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_PATH);
@@ -289,6 +312,85 @@ function readJsonBody(req, maxBytes = 6 * 1024 * 1024) {
     });
     req.on('error', err => reject(err));
   });
+}
+
+function getLiveAvatarConfig(env) {
+  const sandbox = String(env.LIVEAVATAR_SANDBOX || '').trim().toLowerCase() === 'true';
+  return {
+    apiKey: String(env.LIVEAVATAR_API_KEY || '').trim(),
+    sandbox,
+    avatarIds: {
+      female: String(env.LIVEAVATAR_AVATAR_FEMALE || '').trim(),
+      male: String(env.LIVEAVATAR_AVATAR_MALE || '').trim()
+    },
+    voiceIds: {
+      female: String(env.LIVEAVATAR_VOICE_FEMALE || '').trim(),
+      male: String(env.LIVEAVATAR_VOICE_MALE || '').trim()
+    }
+  };
+}
+
+function callLiveAvatarApi(method, apiPath, apiKey, body) {
+  const payload = body ? JSON.stringify(body) : '';
+  return new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: 'api.liveavatar.com',
+      path: apiPath,
+      method,
+      headers: {
+        'X-API-KEY': apiKey,
+        Accept: 'application/json',
+        ...(payload ? {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload)
+        } : {})
+      },
+      timeout: 15000
+    }, response => {
+      let responseBody = '';
+      response.on('data', chunk => {
+        responseBody += chunk;
+        if (responseBody.length > 2 * 1024 * 1024) {
+          request.destroy(new Error('LiveAvatar returned an unexpectedly large response.'));
+        }
+      });
+      response.on('end', () => {
+        let parsed;
+        try {
+          parsed = JSON.parse(responseBody);
+        } catch (e) {
+          const error = new Error('LiveAvatar returned an invalid response.');
+          error.statusCode = 502;
+          return reject(error);
+        }
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          const message = (parsed && (parsed.message || (parsed.error && parsed.error.message))) ||
+            `LiveAvatar returned HTTP ${response.statusCode}.`;
+          const error = new Error(message);
+          error.statusCode = response.statusCode >= 500 ? 502 : response.statusCode;
+          return reject(error);
+        }
+        resolve(parsed && Object.prototype.hasOwnProperty.call(parsed, 'data') ? parsed.data : parsed);
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('LiveAvatar request timed out.')));
+    request.on('error', error => {
+      if (!error.statusCode) error.statusCode = 502;
+      reject(error);
+    });
+    request.end(payload || undefined);
+  });
+}
+
+async function stopLiveAvatarSession(session) {
+  if (!session.liveAvatarSessionId) return;
+  const config = getLiveAvatarConfig(ENV);
+  if (!config.apiKey) throw new Error('LIVEAVATAR_API_KEY is missing; the LiveAvatar session could not be stopped remotely.');
+  await callLiveAvatarApi('POST', '/v1/sessions/stop', config.apiKey, {
+    session_id: session.liveAvatarSessionId,
+    reason: 'USER_CLOSED'
+  });
+  delete session.liveAvatarSessionId;
 }
 
 // ── Answer Validation (Server-Side Gatekeeper) ──
@@ -589,10 +691,160 @@ async function callGeminiJson(prompt, temperature = 0.35, maxTokens = 2048) {
   throw lastErr || new Error('AI request failed');
 }
 
+function generateGeminiSpeech(text, voice, style) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({
+      model: 'gemini-3.8-flash-tts',
+      input: [{
+        type: 'user_input',
+        content: [{
+          type: 'text',
+          text,
+          annotations: [{ type: 'speech_metadata', style }]
+        }]
+      }],
+      response_format: { type: 'audio' },
+      generation_config: { speech_config: [{ voice }] }
+    });
+
+    const options = {
+      hostname: 'generativelanguage.googleapis.com',
+      port: 443,
+      path: '/v1beta/interactions',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': GEMINI_API_KEY,
+        'Content-Length': Buffer.byteLength(payload)
+      },
+      timeout: 45000
+    };
+
+    const req = https.request(options, apiRes => {
+      let responseBody = '';
+      apiRes.on('data', chunk => { responseBody += chunk; });
+      apiRes.on('end', () => {
+        let response;
+        try {
+          response = JSON.parse(responseBody);
+        } catch (e) {
+          const error = new Error('Malformed audio response from AI provider.');
+          error.statusCode = 502;
+          reject(error);
+          return;
+        }
+
+        if (apiRes.statusCode >= 400) {
+          const message = response.error && response.error.message
+            ? response.error.message
+            : `AI speech generation failed (HTTP ${apiRes.statusCode}).`;
+          const error = new Error(message);
+          error.statusCode = apiRes.statusCode === 429 ? 429 : 502;
+          reject(error);
+          return;
+        }
+
+        const outputStep = (response.steps || []).filter(step => step.type === 'model_output').pop();
+        const audioPart = outputStep && Array.isArray(outputStep.content)
+          ? outputStep.content.find(part => part.type === 'audio' && part.data)
+          : null;
+        if (!audioPart) {
+          const error = new Error('AI provider returned no speech audio.');
+          error.statusCode = 502;
+          reject(error);
+          return;
+        }
+        resolve({
+          audio: audioPart.data,
+          mimeType: audioPart.mime_type || 'audio/wav'
+        });
+      });
+    });
+
+    req.on('error', error => {
+      const wrapped = new Error(`Network interruption while generating speech: ${error.message}`);
+      wrapped.code = 'NETWORK_ERROR';
+      reject(wrapped);
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      const error = new Error('AI speech generation timed out. Please retry.');
+      error.code = 'TIMEOUT';
+      reject(error);
+    });
+    req.write(payload);
+    req.end();
+  });
+}
+
 function clampScore(val, fallback = 5) {
   const num = Number(val);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(10, Math.max(1, Math.round(num * 10) / 10));
+}
+
+function saveConversationalSummaryToHistory(db, user, session, report) {
+  if (!report || !report.evaluatedCount) return null;
+  const existing = db.interviews.find(item => item.sessionId === session.id && item.userId === user.id);
+  if (existing) return existing;
+
+  const details = (report.questionByQuestion || []).map(item => ({
+    question: item.question,
+    category: item.topic,
+    userAns: item.candidateAnswer,
+    skipped: Boolean(item.skipped),
+    score: item.score10,
+    technicalScore: item.technicalCorrectness,
+    communicationScore: item.communicationClarity,
+    problemSolvingScore: item.logicalExplanation,
+    relevanceScore: item.relevance,
+    clarityScore: item.communicationClarity,
+    verdict: item.verdict,
+    idealAnswer: item.idealAnswer,
+    explanation: item.explanation
+  }));
+
+    const record = {
+    id: 'int_' + crypto.randomUUID(),
+    sessionId: session.id,
+    userId: user.id,
+    interviewType: session.interviewType || interviewModels.normalizeInterviewType(null, session.track),
+    track: session.track,
+    role: session.role,
+    technology: session.technology || '',
+    company: session.company || '',
+    experience: session.experience || '',
+    difficulty: session.difficulty || 'Medium',
+    finalAdaptiveDifficulty: session.currentDifficulty || session.difficulty || 'Medium',
+    mode: session.mode || 'Live Voice Conversation',
+    language: session.technology || session.language || '',
+    score: report.overallScore10,
+    percentage: report.overallScore100,
+    technicalScore: Math.round((report.technicalKnowledgeScore / 10) * 10) / 10,
+    communicationScore: Math.round((report.communicationScore / 10) * 10) / 10,
+    problemSolvingScore: report.dimensions.problemSolvingAbility || report.dimensions.logicalExplanation,
+    relevanceScore: report.dimensions.relevance,
+    clarityScore: report.dimensions.communicationClarity,
+    completenessScore: report.dimensions.completeness,
+    conceptualScore: report.dimensions.conceptualUnderstanding,
+    grade: report.grade,
+    interviewerGender: session.avatar.interviewerGender,
+    interviewerAvatarId: session.avatar.interviewerAvatarId,
+    interviewerVoiceId: session.avatar.interviewerVoiceId,
+    interviewerPersonality: session.avatar.interviewerPersonality,
+    speakingSpeed: session.avatar.speakingSpeed,
+    date: new Date().toISOString().slice(0, 10),
+    createdAt: new Date().toISOString(),
+    questionsCount: report.totalQuestionsAsked || details.length,
+    evaluatedCount: report.evaluatedCount,
+    durationUsedSec: report.durationUsedSec,
+    evaluationSource: session.provider,
+    details: details.slice(0, 20),
+    report
+  };
+
+  db.interviews.unshift(record);
+  return record;
 }
 
 // ── Main Request Handler ──
@@ -1191,6 +1443,13 @@ Rules:
         relevanceScore: avg(d => d.relevanceScore),
         clarityScore: avg(d => d.clarityScore),
         grade: String(body.grade || ''),
+        interviewerGender: body.interviewerGender === 'male' ? 'male' : 'female',
+        interviewerAvatarId: body.interviewerGender === 'male' ? 'male-professional-v1' : 'female-professional-v1',
+        interviewerVoiceId: body.interviewerGender === 'male' ? 'Puck' : 'Kore',
+        interviewerPersonality: ['professional', 'friendly', 'strict-corporate'].includes(body.interviewerPersonality)
+          ? body.interviewerPersonality
+          : 'professional',
+        speakingSpeed: Math.min(1.2, Math.max(0.8, Number(body.speakingSpeed) || 1)),
         date: new Date().toISOString().slice(0, 10),
         createdAt: new Date().toISOString(),
         questionsCount: details.length,
@@ -1226,14 +1485,465 @@ Rules:
 
   // ── 3. Real AI Endpoints (Key stays strictly on backend) ──
   if (urlPath === '/api/ai/status' && req.method === 'GET') {
+    const voiceCfg = interviewAgent.getProviderConfig(ENV);
+    const liveAvatarCfg = getLiveAvatarConfig(ENV);
     return sendJson(res, 200, {
-      aiConfigured: Boolean(GEMINI_API_KEY),
-      provider: GEMINI_API_KEY ? 'gemini' : 'unconfigured',
-      model: GEMINI_API_KEY ? GEMINI_MODELS[0] : null
+      aiConfigured: Boolean(GEMINI_API_KEY || voiceCfg.openaiConfigured),
+      speechConfigured: Boolean(GEMINI_API_KEY || voiceCfg.openaiConfigured),
+      geminiConfigured: voiceCfg.geminiConfigured,
+      openaiConfigured: voiceCfg.openaiConfigured,
+      activeVoiceProvider: voiceCfg.activeVoiceProvider,
+      openaiRealtimeModel: voiceCfg.openaiConfigured ? voiceCfg.openaiRealtimeModel : null,
+      liveAvatarConfigured: Boolean(liveAvatarCfg.apiKey && (liveAvatarCfg.sandbox || (liveAvatarCfg.avatarIds.female && liveAvatarCfg.avatarIds.male))),
+      liveAvatarSandbox: liveAvatarCfg.sandbox,
+      provider: voiceCfg.activeVoiceProvider,
+      model: GEMINI_API_KEY ? GEMINI_MODELS[0] : (voiceCfg.openaiConfigured ? voiceCfg.openaiRealtimeModel : null)
     });
   }
 
+  // ── 3b. Real-Time Conversational Voice Interview Agent Endpoints ──
+  if (urlPath === '/api/interview/liveavatar/options' && req.method === 'GET') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to load interviewer options.' });
+
+    const config = getLiveAvatarConfig(ENV);
+    if (!config.apiKey) {
+      return sendJson(res, 503, {
+        success: false,
+        code: 'LIVEAVATAR_NOT_CONFIGURED',
+        error: 'Set LIVEAVATAR_API_KEY and the female/male avatar IDs in your local .env file.'
+      });
+    }
+
+    try {
+      const avatarIds = Object.assign({}, config.avatarIds);
+      if (config.sandbox) {
+        avatarIds.female = '';
+        avatarIds.male = 'dd73ea75-1218-4ef3-92ce-606d5f7fbc0a';
+      }
+
+      const avatars = {};
+      await Promise.all(['female', 'male'].map(async gender => {
+        const avatarId = avatarIds[gender];
+        if (!avatarId) return;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(avatarId)) {
+          throw new Error(`LIVEAVATAR_AVATAR_${gender.toUpperCase()} must be a valid avatar UUID.`);
+        }
+        const avatarResponse = await callLiveAvatarApi(
+          'GET',
+          `/v1/avatars/${encodeURIComponent(avatarId)}`,
+          config.apiKey
+        );
+        const avatar = avatarResponse && (avatarResponse.avatar || avatarResponse);
+        avatars[gender] = {
+          id: avatarId,
+          name: avatar && avatar.name ? avatar.name : (gender === 'female' ? 'Female AI Interviewer' : 'Male AI Interviewer'),
+          previewUrl: avatar && avatar.preview_url ? avatar.preview_url : '',
+          defaultVoice: avatar && avatar.default_voice ? avatar.default_voice : null,
+          voiceId: config.voiceIds[gender] || (avatar && avatar.default_voice && avatar.default_voice.id) || ''
+        };
+      }));
+
+      const voiceResponse = await callLiveAvatarApi(
+        'GET',
+        '/v1/voices?page=1&page_size=100&voice_type=public',
+        config.apiKey
+      );
+      const voices = voiceResponse && Array.isArray(voiceResponse.results)
+        ? voiceResponse.results.map(voice => ({
+            id: voice.id,
+            name: voice.name,
+            gender: voice.gender,
+            language: voice.language
+          }))
+        : [];
+      return sendJson(res, 200, {
+        success: true,
+        sandbox: config.sandbox,
+        avatars,
+        voices
+      });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 502, {
+        success: false,
+        error: err.message || 'Unable to load LiveAvatar options.'
+      });
+    }
+  }
+
+  if (urlPath === '/api/interview/liveavatar/voice-preview' && req.method === 'GET') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to preview interviewer voices.' });
+    const config = getLiveAvatarConfig(ENV);
+    if (!config.apiKey) {
+      return sendJson(res, 503, { success: false, error: 'LiveAvatar voice previews require LIVEAVATAR_API_KEY in .env.' });
+    }
+    const requestedUrl = new URL(req.url || '/', 'http://localhost');
+    const voiceId = String(requestedUrl.searchParams.get('voiceId') || '').trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(voiceId)) {
+      return sendJson(res, 400, { success: false, error: 'Select a valid LiveAvatar voice to preview.' });
+    }
+    try {
+      const preview = await callLiveAvatarApi(
+        'GET',
+        `/v1/voices/${encodeURIComponent(voiceId)}/preview`,
+        config.apiKey
+      );
+      if (!preview || typeof preview.audio_base64 !== 'string' || preview.audio_base64.length > 8 * 1024 * 1024) {
+        return sendJson(res, 502, { success: false, error: 'LiveAvatar did not return a playable voice preview.' });
+      }
+      return sendJson(res, 200, { success: true, audio: preview.audio_base64, mimeType: 'audio/mpeg' });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 502, {
+        success: false,
+        error: err.message || 'Unable to load LiveAvatar voice preview.'
+      });
+    }
+  }
+
+  if (urlPath === '/api/interview/sessions' && req.method === 'POST') {
+    const db = readDb();
+    const user = getAuthenticatedUser(req, db);
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to start a live AI interview.' });
+    if (!interviewAgent.checkRateLimit(`create:${user.id}`, 20, 60 * 1000)) {
+      return sendJson(res, 429, { success: false, error: 'Too many interview session requests. Please wait a minute.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const { session, greetingText } = interviewAgent.createInterviewSession(user, body || {}, ENV);
+      db.interviewSessions[session.id] = session;
+      interviewModels.pruneUserInterviewData(db, user.id, 40);
+      writeDb(db);
+      return sendJson(res, 201, {
+        success: true,
+        sessionId: session.id,
+        greetingText,
+        sessionState: interviewAgent.getClientSafeSessionState(session)
+      });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, { success: false, error: err.message || 'Unable to create interview session.' });
+    }
+  }
+
+  if (urlPath === '/api/interview/realtime-token' && req.method === 'POST') {
+    const db = readDb();
+    const user = getAuthenticatedUser(req, db);
+    if (!user) return sendJson(res, 401, { success: false, error: 'Authentication required.' });
+    if (!interviewAgent.checkRateLimit(`rt:${user.id}`, 15, 60 * 1000)) {
+      return sendJson(res, 429, { success: false, error: 'Rate limit exceeded for realtime voice sessions.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const sessionId = String(body && body.sessionId || '').trim();
+      const session = db.interviewSessions[sessionId];
+      if (!session) return sendJson(res, 404, { success: false, error: 'Interview session not found.' });
+      if (session.userId !== user.id) return sendJson(res, 403, { success: false, error: 'Forbidden.' });
+      if (session.status === 'ended') return sendJson(res, 400, { success: false, error: 'Interview session has ended.' });
+
+      const tokenData = await interviewAgent.createOpenAIRealtimeSession(ENV, session);
+      return sendJson(res, 200, { success: true, ...tokenData });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 503, {
+        success: false,
+        code: err.code || 'REALTIME_UNAVAILABLE',
+        error: err.message || 'Realtime WebRTC voice session unavailable.'
+      });
+    }
+  }
+
+  if (urlPath.startsWith('/api/interview/sessions/')) {
+    const rest = urlPath.slice('/api/interview/sessions/'.length);
+    const parts = rest.split('/').filter(Boolean);
+    const sessionId = decodeURIComponent(parts[0] || '');
+    const action = parts[1] || '';
+
+    const db = readDb();
+    const user = getAuthenticatedUser(req, db);
+    if (!user) return sendJson(res, 401, { success: false, error: 'Authentication required.' });
+
+    const session = db.interviewSessions[sessionId];
+    if (!session) return sendJson(res, 404, { success: false, error: 'Interview session not found.' });
+    if (session.userId !== user.id) return sendJson(res, 403, { success: false, error: 'Forbidden: you do not own this interview session.' });
+
+    if (!action && req.method === 'GET') {
+      return sendJson(res, 200, {
+        success: true,
+        sessionState: interviewAgent.getClientSafeSessionState(session)
+      });
+    }
+
+    if (action === 'liveavatar-token' && req.method === 'POST') {
+      if (!interviewAgent.checkRateLimit(`liveavatar:${user.id}`, 10, 60 * 1000)) {
+        return sendJson(res, 429, { success: false, error: 'Too many avatar session requests. Please wait a minute.' });
+      }
+      const config = getLiveAvatarConfig(ENV);
+      if (!config.apiKey) {
+        return sendJson(res, 503, {
+          success: false,
+          code: 'LIVEAVATAR_NOT_CONFIGURED',
+          error: 'LiveAvatar is not configured. Add LIVEAVATAR_API_KEY and avatar IDs to .env.'
+        });
+      }
+      if (session.status === 'ended') {
+        return sendJson(res, 400, { success: false, error: 'Interview session has ended.' });
+      }
+      try {
+        const gender = session.avatar.interviewerGender;
+        const avatarId = config.sandbox
+          ? (gender === 'male' ? 'dd73ea75-1218-4ef3-92ce-606d5f7fbc0a' : '')
+          : config.avatarIds[gender];
+        if (!avatarId) {
+          const error = config.sandbox
+            ? new Error('LiveAvatar Sandbox only provides the Wayne male avatar. Set LIVEAVATAR_SANDBOX=false and configure both production avatar IDs to use a female interviewer.')
+            : new Error(`Configure LIVEAVATAR_AVATAR_${gender.toUpperCase()} in .env to use this interviewer.`);
+          error.statusCode = 503;
+          throw error;
+        }
+
+        const spokenLanguage = String(session.spokenLanguage || 'en').toLowerCase();
+        const avatarPersona = { language: spokenLanguage };
+        const requestedVoiceId = String(session.avatar.liveAvatarVoiceId || config.voiceIds[gender] || '').trim();
+        if (requestedVoiceId) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedVoiceId)) {
+            const error = new Error('The selected LiveAvatar voice ID is invalid.');
+            error.statusCode = 400;
+            throw error;
+          }
+          avatarPersona.voice_id = requestedVoiceId;
+        }
+        const tokenData = await callLiveAvatarApi('POST', '/v1/sessions/token', config.apiKey, {
+          mode: 'FULL',
+          avatar_id: avatarId,
+          is_sandbox: config.sandbox,
+          interactivity_type: 'PUSH_TO_TALK',
+          avatar_persona: avatarPersona
+        });
+        if (!tokenData || typeof tokenData.session_token !== 'string' || !tokenData.session_token) {
+          const error = new Error('LiveAvatar did not return a session token.');
+          error.statusCode = 502;
+          throw error;
+        }
+        session.liveAvatarAvatarId = avatarId;
+        session.updatedAt = new Date().toISOString();
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, {
+          success: true,
+          sessionToken: tokenData.session_token,
+          avatarId,
+          sandbox: config.sandbox
+        });
+      } catch (err) {
+        return sendJson(res, err.statusCode || 502, {
+          success: false,
+          code: err.code || 'LIVEAVATAR_SESSION_FAILED',
+          error: err.message || 'Unable to create a LiveAvatar session token.'
+        });
+      }
+    }
+
+    if (action === 'liveavatar-register' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req, 16 * 1024);
+        const providerSessionId = String(body && body.providerSessionId || '').trim();
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(providerSessionId)) {
+          return sendJson(res, 400, { success: false, error: 'LiveAvatar returned an invalid session ID.' });
+        }
+        if (session.status === 'ended') {
+          return sendJson(res, 400, { success: false, error: 'Interview session has ended.' });
+        }
+        session.liveAvatarSessionId = providerSessionId;
+        session.updatedAt = new Date().toISOString();
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, { success: true });
+      } catch (err) {
+        return sendJson(res, 400, { success: false, error: 'Invalid LiveAvatar registration request.' });
+      }
+    }
+
+    if (action === 'liveavatar-stop' && req.method === 'POST') {
+      try {
+        await stopLiveAvatarSession(session);
+        session.updatedAt = new Date().toISOString();
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, { success: true });
+      } catch (err) {
+        return sendJson(res, err.statusCode || 502, {
+          success: false,
+          error: err.message || 'Unable to stop the LiveAvatar session.'
+        });
+      }
+    }
+
+    if (action === 'turn' && req.method === 'POST') {
+      if (!interviewAgent.checkRateLimit(`turn:${user.id}`, 45, 60 * 1000)) {
+        return sendJson(res, 429, { success: false, error: 'Rate limit exceeded. Please pause briefly before speaking again.' });
+      }
+      try {
+        const body = await readJsonBody(req);
+        const result = await interviewAgent.processCandidateTurn(session, body || {}, callGeminiJson, ENV, db);
+        let savedRecord = null;
+        if (result.action === 'conclude' && result.report) {
+          savedRecord = saveConversationalSummaryToHistory(db, user, session, result.report);
+        }
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, { success: true, ...result, ...(savedRecord ? { savedRecord } : {}) });
+      } catch (err) {
+        return sendJson(res, err.statusCode || 500, { success: false, error: err.message || 'Failed to process interview turn.' });
+      }
+    }
+
+    if (action === 'sync-turn' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await interviewAgent.syncRealtimeTurn(session, body || {}, callGeminiJson, ENV, db);
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { success: false, error: err.message || 'Failed to sync turn.' });
+      }
+    }
+
+    if (action === 'repeat' && req.method === 'POST') {
+      if (session.status === 'ended') {
+        return sendJson(res, 400, { success: false, error: 'Interview session has already ended.' });
+      }
+      const promptText = session.currentQuestion
+        ? `Of course. Here is the question again: ${session.currentQuestion.text}`
+        : (session.transcript.find(t => t.type === 'greeting')?.text || 'Are you ready to begin the interview?');
+      session.transcript.push({
+        id: 'turn_' + crypto.randomUUID(),
+        speaker: 'interviewer',
+        type: 'repeat',
+        text: promptText,
+        timestamp: new Date().toISOString()
+      });
+      session.updatedAt = new Date().toISOString();
+      db.interviewSessions[session.id] = session;
+      writeDb(db);
+      return sendJson(res, 200, {
+        success: true,
+        spokenText: promptText,
+        sessionState: interviewAgent.getClientSafeSessionState(session)
+      });
+    }
+
+    if (action === 'pause' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (session.status !== 'ended') {
+          session.status = body && body.paused ? 'paused' : 'active';
+          if (Number.isFinite(Number(body && body.remainingSeconds))) {
+            session.remainingSeconds = Math.max(0, Number(body.remainingSeconds));
+          }
+          if (body && body.integrityEvent) {
+            session.integrityEvents.push({
+              type: String(body.integrityEvent.type || 'tab_hidden'),
+              detail: String(body.integrityEvent.detail || ''),
+              timestamp: new Date().toISOString()
+            });
+          }
+          session.updatedAt = new Date().toISOString();
+          db.interviewSessions[session.id] = session;
+          writeDb(db);
+        }
+        return sendJson(res, 200, { success: true, sessionState: interviewAgent.getClientSafeSessionState(session) });
+      } catch (err) {
+        return sendJson(res, 400, { success: false, error: 'Invalid pause request.' });
+      }
+    }
+
+    if (action === 'end' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (Number.isFinite(Number(body && body.remainingSeconds))) {
+          session.remainingSeconds = Math.max(0, Number(body.remainingSeconds));
+        }
+        let providerCleanupWarning = '';
+        try {
+          await stopLiveAvatarSession(session);
+        } catch (stopError) {
+          providerCleanupWarning = stopError.message || 'The LiveAvatar session could not be stopped remotely.';
+          console.error('LiveAvatar cleanup failed for interview session:', session.id, providerCleanupWarning);
+        }
+        const report = session.status === 'ended' && session.report
+          ? session.report
+          : interviewAgent.finalizeSessionReport(session, db);
+        const savedRecord = saveConversationalSummaryToHistory(db, user, session, report);
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, {
+          success: true,
+          report,
+          savedRecord,
+          providerCleanupWarning: providerCleanupWarning || undefined,
+          sessionState: interviewAgent.getClientSafeSessionState(session)
+        });
+      } catch (err) {
+        return sendJson(res, 500, { success: false, error: err.message || 'Unable to finalize interview session.' });
+      }
+    }
+
+    if (action === 'report' && req.method === 'GET') {
+      if (session.status !== 'ended' || !session.report) {
+        return sendJson(res, 403, { success: false, error: 'Evaluation scores and reports remain hidden until the interview ends.' });
+      }
+      return sendJson(res, 200, { success: true, report: session.report });
+    }
+  }
+
+  if (urlPath === '/api/ai/speech' && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) {
+      return sendJson(res, 401, { success: false, error: 'Please sign in to use the AI interviewer voice.' });
+    }
+    if (!GEMINI_API_KEY) {
+      return sendJson(res, 503, {
+        success: false,
+        code: 'NO_API_KEY',
+        error: 'AI voice generation is not configured. The browser voice will be used instead.'
+      });
+    }
+
+    try {
+      const body = await readJsonBody(req, 32 * 1024);
+      const text = String(body.text || '').trim();
+      const voice = body.voice === 'Puck' ? 'Puck' : body.voice === 'Kore' ? 'Kore' : '';
+      const personality = ['professional', 'friendly', 'strict-corporate'].includes(body.personality)
+        ? body.personality
+        : 'professional';
+      const speed = Math.min(1.2, Math.max(0.8, Number(body.speed) || 1));
+      if (!text || text.length > 2000 || !voice) {
+        return sendJson(res, 400, { success: false, error: 'Speech text or interviewer voice is invalid.' });
+      }
+
+      const styles = {
+        professional: 'Speak as a calm, clear and natural professional interviewer. Use measured pacing and deliberate pauses.',
+        friendly: 'Speak as a warm, attentive and natural interviewer. Sound welcoming and conversational without being overly casual.',
+        'strict-corporate': 'Speak as a composed, concise and formal corporate interviewer. Be direct, measured and respectful.'
+      };
+      const speech = await generateGeminiSpeech(
+        text,
+        voice,
+        `${styles[personality]} Speak at approximately ${speed.toFixed(1)}x speed.`
+      );
+      return sendJson(res, 200, { success: true, audio: speech.audio, mimeType: speech.mimeType });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 502, {
+        success: false,
+        code: error.code || 'SPEECH_GENERATION_FAILED',
+        error: error.message || 'Unable to generate interviewer speech.'
+      });
+    }
+  }
+
   if (urlPath === '/api/ai/generate-questions' && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to generate interview questions.' });
     try {
       const data = await readJsonBody(req);
       const track = String(data.track || 'Technical Interview');
@@ -1244,6 +1954,9 @@ Rules:
       const company = String(data.company || '');
       const language = String(data.language || 'JavaScript');
       const gdFocus = String(data.gdFocus || '');
+      const interviewerPersonality = ['professional', 'friendly', 'strict-corporate'].includes(data.interviewerPersonality)
+        ? data.interviewerPersonality
+        : 'professional';
       const isCoding = track === 'Coding Interview';
       const isGD = track === 'Group Discussion';
 
@@ -1253,6 +1966,7 @@ Generate ${numQuestions} realistic, non-repetitive interview questions tailored 
 - Target Job Role: ${role}
 - Experience Level: ${experience}
 - Difficulty: ${difficulty}
+- Interviewer communication style for the greeting only: ${interviewerPersonality}. Keep questions, difficulty, and assessment fairness unchanged.
 ${company ? `- Target Company Style: ${company}` : ''}
 ${isCoding ? `- Coding Language: ${language}` : ''}
 ${isGD && gdFocus ? `- Group Discussion Theme: ${gdFocus}` : ''}
@@ -1350,6 +2064,8 @@ function retrieveRagContext(queryText, track, topK = 3) {
 }
 
   if (urlPath === '/api/ai/evaluate' && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to evaluate interview responses.' });
     try {
       const data = await readJsonBody(req);
       const isCoding = Boolean(data.isCoding);
@@ -1471,6 +2187,8 @@ Return strictly valid JSON:
   }
 
   if (urlPath === '/api/ai/resume-parse' && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to analyze your resume.' });
     try {
       const data = await readJsonBody(req);
       if (data.consent !== true) {
@@ -1511,9 +2229,13 @@ Return strictly valid JSON:
       const role = String(data.role || 'Software Engineer');
       const difficulty = String(data.difficulty || 'Medium');
       const experience = String(data.experience || 'Student / Fresher');
+      const interviewerPersonality = ['professional', 'friendly', 'strict-corporate'].includes(data.interviewerPersonality)
+        ? data.interviewerPersonality
+        : 'professional';
 
       const prompt = `Analyze this candidate's resume in memory for a ${difficulty} "${role}" interview (${experience} level).
 Extract their actual skills and projects, and generate ${numQuestions} specific, grounded interview questions referencing their real projects, tech stack, and architectural choices. Do NOT invent projects not present in the resume.
+Use a ${interviewerPersonality} communication style for the greeting only. Keep question difficulty and evaluation fairness unchanged.
 
 Return strictly valid JSON:
 {
@@ -1611,19 +2333,31 @@ ${resumeText.slice(0, 6000)}
     const ext = path.extname(filePath).toLowerCase();
     res.statusCode = 200;
     res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
+    if (ext === '.html' || ext === '.css' || ext === '.js') {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     fs.createReadStream(filePath).pipe(res);
   });
 }
 
-const server = http.createServer((req, res) => {
-  handleRequest(req, res).catch(err => {
-    console.error('Unhandled request error:', err);
-    if (!res.headersSent) sendJson(res, 500, { success: false, error: 'Internal server error' });
+function createAppServer() {
+  const srv = http.createServer((req, res) => {
+    handleRequest(req, res).catch(err => {
+      console.error('Unhandled request error:', err);
+      if (!res.headersSent) sendJson(res, 500, { success: false, error: 'Internal server error' });
+    });
   });
-});
-server.on('error', err => {
-  console.error(`Port ${PORT} error:`, err.message);
-});
-server.listen(PORT, () => {
-  console.log(`Backend running on http://localhost:${PORT}/`);
-});
+  srv.on('error', err => {
+    console.error(`Port ${PORT} error:`, err.message);
+  });
+  return srv;
+}
+
+if (require.main === module) {
+  const server = createAppServer();
+  server.listen(PORT, () => {
+    console.log(`Backend running on http://localhost:${PORT}/`);
+  });
+}
+
+module.exports = { createAppServer, handleRequest };
