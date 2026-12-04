@@ -1030,6 +1030,10 @@
         renderTranscriptFeed();
         updateRightPanel();
 
+        if (res.data.reactionSentiment && studioState.avatarCtrl && studioState.avatarCtrl.triggerReaction) {
+          studioState.avatarCtrl.triggerReaction(res.data.reactionSentiment);
+        }
+
         if (res.data.action === "conclude" && res.data.report) {
           speakInterviewerLine(res.data.spokenText, function () {
             renderReport(res.data.report, res.data.savedRecord || null);
@@ -1230,13 +1234,13 @@
     } else {
       var badge = $("studio-provider-badge");
       if (badge) {
-        var modeTag = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "🎥 3D AI Avatar" : "🗣️ Interactive Avatar";
+        var modeTag = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "🎥 ASPIREX Studio Avatar" : "🗣️ Interactive Avatar";
         badge.textContent = (studioState.aiStatus && studioState.aiStatus.geminiConfigured)
           ? modeTag + " · Neural Voice"
           : modeTag + " · Natural Speech";
       }
       var streamSt = $("liveavatar-stream-status");
-      if (streamSt) streamSt.textContent = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "3D Avatar Live" : "Avatar Live";
+      if (streamSt) streamSt.textContent = (studioState.avatarCtrl && studioState.avatarCtrl.is3D) ? "AI Interviewer Live" : "Avatar Live";
       setCandidateAnswerButton(false);
       updateStudioStatus("Connected · Ready", "listening");
       speakInterviewerLine(greeting);

@@ -200,6 +200,8 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
   }, cookie);
   assert.equal(ans1.status, 200);
   assert.ok(['followup', 'question'].includes(ans1.data.action));
+  assert.equal(ans1.data.reactionSentiment, 'positive');
+  assert.ok(ans1.data.spokenText.length > 20);
   const q2Text = ans1.data.sessionState.currentQuestion.text;
   assert.notEqual(q2Text, q1Text);
   // Strong answer on Easy should adapt difficulty up to Medium
@@ -366,6 +368,7 @@ test('Live HTTP server serves all interview frontend assets and studio lifecycle
   const paths = [
     '/',
     '/css/style.css',
+    '/assets/avatars/aspirex-interviewer-female.jpg',
     '/js/data.js',
     '/js/interview-avatar.js',
     '/js/interview-voice-engine.js',

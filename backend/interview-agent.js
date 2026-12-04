@@ -800,30 +800,68 @@ function pickLocalBankCandidate(session, nextDifficulty) {
   return null;
 }
 
-function selectLocalNextQuestion(session, lastEval) {
+function buildContextualReaction(session, evalObj, answerText) {
+  if (!evalObj) {
+    return {
+      sentiment: 'neutral',
+      leadIn: FOLLOWUP_STYLES[session.avatar.interviewerPersonality] || 'Thank you.'
+    };
+  }
+  const personality = session.avatar.interviewerPersonality || 'professional';
+  const addressed = (evalObj.conceptsAddressed || []).slice(0, 2);
+  const conceptPhrase = addressed.length ? addressed.join(' and ') : (session.currentTopic || 'that concept');
+  const normAns = String(answerText || '').toLowerCase();
+  const admittedUnsure = /\b(i don'?t know|no idea|not sure|can'?t recall|unsure)\b/i.test(normAns);
+
+  if (evalObj.verdict === 'correct') {
+    const leadIn = personality === 'friendly'
+      ? `Spot on! I really liked how you explained ${conceptPhrase} clearly and grounded your reasoning.`
+      : (personality === 'strict-corporate'
+        ? `Accurate response. You covered ${conceptPhrase} cleanly and with solid technical depth.`
+        : `That was a strong, well-structured explanation—especially your points on ${conceptPhrase}.`);
+    return { sentiment: 'positive', leadIn };
+  }
+
+  if (evalObj.verdict === 'partially_correct') {
+    const leadIn = addressed.length
+      ? `You're on the right track with ${conceptPhrase}, though there are still a few practical angles and edge cases to unpack.`
+      : `That gives a high-level overview, though we should dig deeper into the core mechanism and real-world trade-offs.`;
+    return { sentiment: 'probing', leadIn };
+  }
+
+  if (admittedUnsure) {
+    const leadIn = personality === 'friendly'
+      ? `No problem at all—thank you for being candid. Let's note that area for later and shift to a different angle.`
+      : `Understood, appreciate the honesty. We'll move forward and adjust the focus slightly.`;
+    return { sentiment: 'supportive', leadIn };
+  }
+
+  const leadIn = `I see what you're aiming for, though that misses the core mechanism behind ${session.currentTopic || 'the prompt'}. Let's recalibrate with a fresh question.`;
+  return { sentiment: 'supportive', leadIn };
+}
+
+function selectLocalNextQuestion(session, lastEval, lastAnswerText) {
   const targetDifficulty = session.currentDifficulty || session.difficulty;
   const seeded = session.seededQuestions || [];
   const unusedSeeded = seeded.find(q => q && q.q && !isDuplicateQuestion(q.q, session.previousQuestions));
+  const reaction = buildContextualReaction(session, lastEval, lastAnswerText);
 
   const currentQ = session.currentQuestion;
   const canFollowUp = currentQ && !currentQ.isFollowUp && (currentQ.followUpDepth || 0) < 1 && session.questionNumber < session.targetQuestions;
 
   if (canFollowUp && lastEval && (lastEval.verdict === 'partially_correct' || lastEval.verdict === 'correct')) {
-    const missing = (lastEval.missingOrIncorrectConcepts || [])[0];
     const topic = currentQ.topic || session.currentTopic;
-    const prefix = FOLLOWUP_STYLES[session.avatar.interviewerPersonality] || 'Thank you.';
     let followText;
     if (lastEval.verdict === 'correct') {
-      followText = `${prefix} Let's go a step deeper on ${topic}. How would your approach change under high scale, concurrency, or strict edge-case constraints?`;
-    } else if (missing) {
-      followText = `${prefix} Let's explore ${topic} a bit further. How does ${missing} factor into this, and when would you choose an alternative approach?`;
+      followText = `${reaction.leadIn} To test this at a higher bar on ${topic}, how would your approach change under high scale, concurrency, or strict edge-case constraints?`;
     } else {
-      followText = `${prefix} Could you walk me through a concrete practical scenario or edge case where this design could break?`;
+      followText = `${reaction.leadIn} Before we move on from ${topic}, could you walk me through a concrete real-world scenario or failure case where this design could break?`;
     }
     if (!isDuplicateQuestion(followText, session.previousQuestions)) {
       return {
         isFollowUp: true,
         action: 'ask_followup',
+        reactionSentiment: reaction.sentiment,
         questionType: currentQ.questionType || session.interviewType,
         topic,
         difficulty: targetDifficulty,
@@ -847,10 +885,11 @@ function selectLocalNextQuestion(session, lastEval) {
   if (unusedSeeded) {
     const opener = session.questionNumber === 0
       ? `Great, let's begin with ${unusedSeeded.category || session.currentTopic}. `
-      : `${FOLLOWUP_STYLES[session.avatar.interviewerPersonality] || 'Thank you.'} Moving on to ${unusedSeeded.category || session.currentTopic}. `;
+      : `${reaction.leadIn} Moving on to ${unusedSeeded.category || session.currentTopic}. `;
     return {
       isFollowUp: false,
       action: 'move_next_topic',
+      reactionSentiment: reaction.sentiment,
       questionType: session.interviewType,
       topic: unusedSeeded.category || session.currentTopic,
       difficulty: unusedSeeded.difficulty || targetDifficulty,
@@ -867,10 +906,11 @@ function selectLocalNextQuestion(session, lastEval) {
   if (bankItem) {
     const opener = session.questionNumber === 0
       ? `Great, let's begin with ${bankItem.topic}. `
-      : `${FOLLOWUP_STYLES[session.avatar.interviewerPersonality] || 'Thank you.'} Let's move on to ${bankItem.topic}. `;
+      : `${reaction.leadIn} Let's move on to ${bankItem.topic}. `;
     return {
       isFollowUp: false,
       action: 'move_next_topic',
+      reactionSentiment: reaction.sentiment,
       questionType: bankItem.questionType,
       topic: bankItem.topic,
       difficulty: bankItem.difficulty,
@@ -888,11 +928,12 @@ function selectLocalNextQuestion(session, lastEval) {
   const fallbackQ = `Question ${session.questionNumber + 1} on ${topic} (${targetDifficulty}): In ${tech}, how would you design, debug, and verify a reliable solution for ${topic}, and what trade-offs would you watch?`;
   const opener = session.questionNumber === 0
     ? `Great, let's start with ${topic}. `
-    : `${FOLLOWUP_STYLES[session.avatar.interviewerPersonality] || 'Thank you.'} Let's move to ${topic}. `;
+    : `${reaction.leadIn} Let's move to ${topic}. `;
 
   return {
     isFollowUp: false,
     action: 'move_next_topic',
+    reactionSentiment: reaction.sentiment,
     questionType: session.interviewType,
     topic,
     difficulty: targetDifficulty,
@@ -1149,11 +1190,12 @@ Return strictly valid JSON:
     "recommendedTopics": ["<topic1>", "<topic2>"]
   },
   "nextAction": "ask_followup" | "move_next_topic" | "conclude",
+  "reactionSentiment": "positive" | "probing" | "supportive",
   "nextTopic": "<topic>",
   "nextDifficulty": "Easy" | "Medium" | "Hard",
   "nextIsCoding": <boolean>,
   "nextQuestionText": "<standalone question text, or empty if conclude>",
-  "spokenResponse": "<what the interviewer says aloud right now (2-4 sentences, zero hints/scores)>"
+  "spokenResponse": "<react directly and accurately to what the candidate just said in 1 sentence, then ask the next question (2-4 sentences total, zero hints/scores)>"
 }`;
 
       const { parsed } = await callGeminiJson(prompt, 0.35, 2000);
@@ -1202,6 +1244,9 @@ Return strictly valid JSON:
 
         aiNextTurn = {
           action: parsed.nextAction || (reachedTarget ? 'conclude' : 'move_next_topic'),
+          reactionSentiment: ['positive', 'probing', 'supportive'].includes(parsed.reactionSentiment)
+            ? parsed.reactionSentiment
+            : (verdict === 'correct' ? 'positive' : (verdict === 'partially_correct' ? 'probing' : 'supportive')),
           topic: parsed.nextTopic || session.currentTopic,
           difficulty: adaptedDiff,
           isCoding: Boolean(parsed.nextIsCoding),
@@ -1245,10 +1290,13 @@ Return strictly valid JSON:
   }
 
   // 5. Decide whether to conclude or advance
+  const reactionObj = buildContextualReaction(session, evalObj, answerText);
+  const reactionSentiment = (aiNextTurn && aiNextTurn.reactionSentiment) || reactionObj.sentiment;
+
   if (reachedTarget || isLowTime || (aiNextTurn && aiNextTurn.action === 'conclude')) {
     const closingText = (aiNextTurn && aiNextTurn.action === 'conclude' && aiNextTurn.spokenResponse)
       ? aiNextTurn.spokenResponse
-      : `Thank you for your thoughtful responses throughout this ${session.track}. We have covered our planned topics for today, and your interview is now complete. I am compiling your detailed performance report now.`;
+      : `${reactionObj.leadIn} That wraps up our ${session.track} for today! I'm compiling your detailed analytics, hiring readiness prediction, and personalized practice roadmap now.`;
 
     session.transcript.push({
       id: 'turn_' + crypto.randomUUID(),
@@ -1261,6 +1309,7 @@ Return strictly valid JSON:
     const report = finalizeSessionReport(session, db);
     return {
       action: 'conclude',
+      reactionSentiment,
       spokenText: closingText,
       report,
       sessionState: getClientSafeSessionState(session)
@@ -1270,7 +1319,7 @@ Return strictly valid JSON:
   // Next question / follow-up (never repeating previousQuestions)
   let nextTurn = aiNextTurn;
   if (!nextTurn || !nextTurn.questionText || isDuplicateQuestion(nextTurn.questionText, session.previousQuestions)) {
-    nextTurn = selectLocalNextQuestion(session, evalObj);
+    nextTurn = selectLocalNextQuestion(session, evalObj, answerText);
   }
 
   const isFollowUp = nextTurn.action === 'ask_followup' || nextTurn.isFollowUp;
@@ -1328,6 +1377,7 @@ Return strictly valid JSON:
 
   return {
     action: isFollowUp ? 'followup' : 'question',
+    reactionSentiment: nextTurn.reactionSentiment || reactionSentiment,
     spokenText: nextTurn.spokenResponse,
     sessionState: getClientSafeSessionState(session)
   };

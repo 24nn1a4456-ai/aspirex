@@ -88,6 +88,265 @@
     return { open: 0.52, spread: 1.0, round: 0.12 };
   }
 
+  var STUDIO_FEMALE_IMG_SRC = "assets/avatars/aspirex-interviewer-female.jpg";
+
+  function createStudioPhotoAvatar(canvasEl, stage, personality, name, statusText, bars) {
+    if (!canvasEl || !canvasEl.getContext || typeof Image === "undefined") return null;
+    var ctx = canvasEl.getContext("2d");
+    if (!ctx) return null;
+
+    canvasEl.width = 1024;
+    canvasEl.height = 576;
+
+    var img = new Image();
+    var imgLoaded = false;
+    var destroyed = false;
+    img.onload = function () { imgLoaded = true; };
+    img.src = STUDIO_FEMALE_IMG_SRC;
+
+    // Offscreen lip-feather mask buffer for natural jaw/lip warping
+    var mouthBuf = document.createElement("canvas");
+    mouthBuf.width = 110;
+    mouthBuf.height = 68;
+    var mouthCtx = mouthBuf.getContext("2d");
+
+    var currentState = "listening";
+    var rafId = null;
+    var activeAnalyser = null;
+    var timeSamples = null;
+    var freqSamples = null;
+
+    var targetOpen = 0;
+    var targetSpread = 1;
+    var targetRound = 0;
+    var curOpen = 0;
+    var curSpread = 1;
+    var curRound = 0;
+    var lastSyllablePulseAt = 0;
+
+    var blinkAmt = 0;
+    var nextBlinkAt = Date.now() + 2600;
+    var reactionType = null;
+    var reactionUntil = 0;
+
+    function updateBars(openAmt) {
+      if (!bars || !bars.length) return;
+      for (var i = 0; i < bars.length; i++) {
+        var factor = 0.45 + 0.55 * Math.sin(Date.now() * 0.016 + i * 0.9);
+        bars[i].style.height = (currentState === "speaking" ? Math.round(5 + openAmt * 18 * factor) : 4) + "px";
+      }
+    }
+
+    function drawFrame() {
+      if (destroyed) return;
+      var now = Date.now();
+      var t = now * 0.001;
+
+      if (activeAnalyser && currentState === "speaking") {
+        if (!timeSamples || timeSamples.length !== activeAnalyser.fftSize) {
+          timeSamples = new Float32Array(activeAnalyser.fftSize);
+          freqSamples = new Uint8Array(activeAnalyser.frequencyBinCount);
+        }
+        activeAnalyser.getFloatTimeDomainData(timeSamples);
+        activeAnalyser.getByteFrequencyData(freqSamples);
+        var sumSq = 0;
+        for (var i = 0; i < timeSamples.length; i++) sumSq += timeSamples[i] * timeSamples[i];
+        var rms = Math.sqrt(sumSq / timeSamples.length);
+
+        var lowBand = 0;
+        var midBand = 0;
+        var half = Math.min(24, freqSamples.length);
+        for (var j = 1; j < half; j++) {
+          if (j < 8) lowBand += freqSamples[j];
+          else midBand += freqSamples[j];
+        }
+
+        targetOpen = Math.min(1, rms * 6.5);
+        targetSpread = 0.92 + Math.min(0.28, Math.max(-0.18, (midBand - lowBand * 0.45) / 1350));
+        targetRound = Math.max(0, Math.min(0.85, (lowBand - midBand * 0.6) / 950));
+      } else if (currentState === "speaking") {
+        if (now - lastSyllablePulseAt > 165) {
+          targetOpen = 0.28 + 0.48 * Math.abs(Math.sin(t * 11.2) * Math.cos(t * 4.7));
+          targetSpread = 0.94 + Math.sin(t * 7.2) * 0.12;
+          targetRound = Math.max(0, Math.cos(t * 5.1) * 0.38);
+        } else {
+          targetOpen *= 0.92;
+        }
+      } else {
+        targetOpen = 0.02;
+        targetSpread = 1.0;
+        targetRound = 0;
+      }
+
+      curOpen += (targetOpen - curOpen) * 0.42;
+      curSpread += (targetSpread - curSpread) * 0.28;
+      curRound += (targetRound - curRound) * 0.28;
+      updateBars(curOpen);
+
+      // Blink timing
+      if (now >= nextBlinkAt) {
+        blinkAmt = 1;
+        nextBlinkAt = now + 2600 + Math.random() * 3400;
+      }
+      blinkAmt = Math.max(0, blinkAmt - 0.16);
+
+      if (imgLoaded) {
+        ctx.clearRect(0, 0, 1024, 576);
+        ctx.drawImage(img, 0, 0, 1024, 576);
+
+        // 1. Real-time Lip & Jaw Movement on the 1024x576 Studio Portrait
+        // Measured mouth center: (490, 212), lip span: x=456..524, chin: y=212..262
+        if (currentState === "speaking" || curOpen > 0.04) {
+          var drop = curOpen * 8.5;
+          var rx = 21 * (curSpread * (1 - curRound * 0.22));
+          var ry = Math.max(1.2, drop * 0.62);
+
+          if (curOpen > 0.10) {
+            // Soft feathered dark inner mouth cavity
+            ctx.save();
+            var grad = ctx.createRadialGradient(490, 213 + drop * 0.25, 1, 490, 213 + drop * 0.25, rx + 4);
+            grad.addColorStop(0, "rgba(42, 10, 18, " + Math.min(0.88, 0.35 + curOpen * 0.55).toFixed(2) + ")");
+            grad.addColorStop(0.75, "rgba(58, 16, 26, " + Math.min(0.6, curOpen * 0.45).toFixed(2) + ")");
+            grad.addColorStop(1, "rgba(58, 16, 26, 0)");
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.ellipse(490, 213 + drop * 0.25, rx, ry + 2.5, 0.04, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // Warp real lower lip + chin pixels downward in tapered strips for seamless organic motion
+            if (mouthCtx) {
+              mouthCtx.clearRect(0, 0, 110, 68);
+              mouthCtx.drawImage(img, 435, 212, 110, 56, 0, 0, 110, 56);
+              var slices = 10;
+              var sliceH = 44 / slices;
+              for (var s = 0; s < slices; s++) {
+                var progress = s / (slices - 1);
+                var weight = Math.cos(progress * Math.PI * 0.5);
+                var dy = drop * weight;
+                ctx.save();
+                ctx.beginPath();
+                ctx.ellipse(490, 215 + s * sliceH + dy, 35 - progress * 4, sliceH * 1.3, 0.04, 0, Math.PI * 2);
+                ctx.clip();
+                ctx.drawImage(mouthBuf, 0, s * sliceH, 110, sliceH + 2, 435, 212 + s * sliceH + dy, 110, sliceH + 2);
+                ctx.restore();
+              }
+            }
+          } else {
+            // Bilabial lip closure (M/B/P)
+            ctx.save();
+            ctx.globalAlpha = 0.72;
+            ctx.beginPath();
+            ctx.ellipse(490, 212, 26, 5.5, 0.04, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(img, 456, 204, 68, 8, 456, 207.5, 68, 8);
+            ctx.drawImage(img, 456, 215, 68, 9, 456, 211.5, 68, 9);
+            ctx.restore();
+          }
+        }
+
+        // 2. Natural Eye Blinking (sampled skin lid over left (454,142) & right (524,146))
+        if (blinkAmt > 0.05) {
+          var alpha = Math.min(0.95, blinkAmt);
+          var eyeCoords = [
+            { x: 454, y: 142, sx: 440, sy: 129 },
+            { x: 524, y: 146, sx: 510, sy: 133 }
+          ];
+          for (var e = 0; e < eyeCoords.length; e++) {
+            var ec = eyeCoords[e];
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.beginPath();
+            ctx.ellipse(ec.x, ec.y, 15, 7.5 * blinkAmt, 0.04, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(img, ec.sx, ec.sy, 28, 9, ec.x - 14, ec.y - 5, 28, 11);
+            ctx.restore();
+          }
+        }
+      }
+
+      // 3. Subtle 3D Perspective Head Motion + Emotional Reactions
+      var rxDeg = 0;
+      var ryDeg = 0;
+      var rzDeg = 0;
+      var tyPx = Math.sin(t * 1.5) * 1.4;
+      var sc = 1.015;
+
+      if (reactionType && now < reactionUntil) {
+        var rProg = 1 - (reactionUntil - now) / 1400;
+        var env = Math.sin(rProg * Math.PI);
+        if (reactionType === "positive") {
+          rxDeg = Math.sin(rProg * Math.PI * 3) * 2.8;
+          tyPx -= env * 2.5;
+          sc = 1.022;
+        } else if (reactionType === "probing") {
+          rzDeg = env * 1.8;
+          ryDeg = env * -2.2;
+          rxDeg = env * -1.0;
+        } else if (reactionType === "supportive") {
+          rxDeg = Math.sin(rProg * Math.PI * 2) * 2.0;
+          rzDeg = env * -1.0;
+        }
+      } else {
+        reactionType = null;
+        if (currentState === "speaking") {
+          ryDeg = Math.sin(t * 1.2) * 1.4;
+          rxDeg = Math.sin(t * 2.1) * 0.9 - curOpen * 1.2;
+          rzDeg = Math.sin(t * 0.8) * 0.6;
+        } else if (currentState === "thinking") {
+          ryDeg = -1.8;
+          rzDeg = 1.2;
+          rxDeg = -1.0;
+        } else if (currentState === "listening") {
+          ryDeg = Math.sin(t * 0.6) * 0.7;
+          rxDeg = Math.sin(t * 1.1) * 0.5;
+        }
+      }
+
+      canvasEl.style.transform =
+        "perspective(1000px) translateY(" + tyPx.toFixed(2) + "px) rotateX(" + rxDeg.toFixed(2) + "deg) rotateY(" + ryDeg.toFixed(2) + "deg) rotate(" + rzDeg.toFixed(2) + "deg) scale(" + sc + ")";
+
+      rafId = requestAnimationFrame(drawFrame);
+    }
+    rafId = requestAnimationFrame(drawFrame);
+
+    return {
+      is3D: true,
+      isPhotoAvatar: true,
+      setState: function (nextState) {
+        currentState = nextState || "listening";
+        if (currentState !== "speaking") targetOpen = 0.02;
+      },
+      setPersonality: function (nextP) {
+        personality = nextP;
+      },
+      startAnalyserSync: function (analyserNode) {
+        activeAnalyser = analyserNode || null;
+      },
+      stopAnalyserSync: function () {
+        activeAnalyser = null;
+        targetOpen = 0.02;
+      },
+      pulseSyllable: function (intensity, charHint) {
+        var v = mapCharToViseme(charHint);
+        var scale = Math.max(0.25, Math.min(1.1, intensity || 0.72));
+        targetOpen = Math.min(1, v.open * scale);
+        targetSpread = v.spread;
+        targetRound = v.round;
+        lastSyllablePulseAt = Date.now();
+      },
+      triggerReaction: function (sentiment) {
+        reactionType = sentiment || "positive";
+        reactionUntil = Date.now() + 1400;
+      },
+      destroy: function () {
+        destroyed = true;
+        activeAnalyser = null;
+        if (rafId) cancelAnimationFrame(rafId);
+      }
+    };
+  }
+
   function createThreeAvatar(canvasEl, stage, gender, personality, name, statusText, bars) {
     var THREE = window.THREE;
     if (!THREE || !canvasEl) return null;
@@ -568,18 +827,23 @@
     var name = gender === "male" ? "Alex Morgan" : "Jordan Lee";
     var roleTag = gender === "male" ? "Male 3D AI Interviewer" : "Female 3D AI Interviewer";
 
-    var use3D = size !== "small" && typeof window.THREE !== "undefined";
+    var usePhotoStudio = gender === "female" && size !== "small" && typeof document !== "undefined";
+    var use3D = !usePhotoStudio && size !== "small" && typeof window.THREE !== "undefined";
 
     containerEl.innerHTML =
       '<div class="aspirex-avatar-stage size-' + size + ' personality-' + personality + ' state-listening" data-gender="' + gender + '">' +
-        (use3D
-          ? '<canvas class="aspirex-3d-avatar-canvas" aria-label="' + name + ' 3D AI Interviewer"></canvas>'
-          : '<div class="avatar-halo"></div>' + buildAvatarSvg(gender, personality)) +
+        (usePhotoStudio
+          ? '<canvas class="aspirex-studio-photo-canvas" aria-label="' + name + ' ASPIREX AI Interviewer"></canvas>'
+          : (use3D
+            ? '<canvas class="aspirex-3d-avatar-canvas" aria-label="' + name + ' 3D AI Interviewer"></canvas>'
+            : (size === "small" && gender === "female"
+              ? '<img class="aspirex-avatar-thumb" src="' + STUDIO_FEMALE_IMG_SRC + '" alt="' + name + '">'
+              : '<div class="avatar-halo"></div>' + buildAvatarSvg(gender, personality)))) +
         '<div class="avatar-voice-bars" aria-hidden="true">' +
           '<span></span><span></span><span></span><span></span><span></span><span></span><span></span>' +
         '</div>' +
         (opts.showStatusPill !== false
-          ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · 3D Ready</span></div>'
+          ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · AI Studio Ready</span></div>'
           : '') +
       '</div>';
 
@@ -589,21 +853,23 @@
     var bars = stage.querySelectorAll(".avatar-voice-bars span");
 
     var engine3d = null;
-    if (use3D) {
+    if (usePhotoStudio) {
+      var photoCanvas = stage.querySelector(".aspirex-studio-photo-canvas");
+      engine3d = createStudioPhotoAvatar(photoCanvas, stage, personality, name, statusText, bars);
+    } else if (use3D) {
       var canvasEl = stage.querySelector(".aspirex-3d-avatar-canvas");
       engine3d = createThreeAvatar(canvasEl, stage, gender, personality, name, statusText, bars);
-      if (!engine3d) {
-        // Fallback cleanly to 2D SVG if WebGL context is unavailable
-        stage.innerHTML =
-          '<div class="avatar-halo"></div>' +
-          buildAvatarSvg(gender, personality) +
-          '<div class="avatar-voice-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
-          (opts.showStatusPill !== false
-            ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · Ready</span></div>'
-            : '');
-        statusText = stage.querySelector(".avatar-status-text");
-        bars = stage.querySelectorAll(".avatar-voice-bars span");
-      }
+    }
+    if ((usePhotoStudio || use3D) && !engine3d) {
+      stage.innerHTML =
+        '<div class="avatar-halo"></div>' +
+        buildAvatarSvg(gender, personality) +
+        '<div class="avatar-voice-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+        (opts.showStatusPill !== false
+          ? '<div class="avatar-status-chip"><i class="status-dot"></i><span class="avatar-status-text">' + name + ' · Ready</span></div>'
+          : '');
+      statusText = stage.querySelector(".avatar-status-text");
+      bars = stage.querySelectorAll(".avatar-voice-bars span");
     }
 
     var currentState = "listening";
@@ -702,6 +968,9 @@
       startAnalyserSync: startAnalyserSync,
       stopAnalyserSync: stopAnalyserSync,
       pulseSyllable: pulseSyllable,
+      triggerReaction: function (sentiment) {
+        if (engine3d && engine3d.triggerReaction) engine3d.triggerReaction(sentiment);
+      },
       destroy: destroy
     };
 
