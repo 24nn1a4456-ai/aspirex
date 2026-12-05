@@ -485,3 +485,190 @@ test('Live HTTP server serves all interview frontend assets and studio lifecycle
   domSandbox.window.AspirexInterviewStudio.cleanup();
   assert.equal(cleanupCalled, true);
 });
+
+test('AI repeats current question on varied repeat phrases and accurately analyzes candidate clarifications & meta questions', async () => {
+  const login = await requestJson('POST', '/api/auth/login', {
+    email: 'alpha@example.com',
+    password: 'password123'
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.cookie;
+
+  const created = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'Coding',
+    track: 'Coding Interview',
+    role: 'Software Engineer',
+    technology: 'JavaScript',
+    difficulty: 'Medium',
+    durationMinutes: 15,
+    numQuestions: 3,
+    interviewerGender: 'female'
+  }, cookie);
+  assert.equal(created.status, 201);
+  const sid = created.data.sessionId;
+
+  // Repeat during greeting must repeat greeting without prematurely jumping to Q1
+  const greetRepeat = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'repeat it',
+    remainingSeconds: 895
+  }, cookie);
+  assert.equal(greetRepeat.status, 200);
+  assert.equal(greetRepeat.data.action, 'repeat');
+  assert.equal(greetRepeat.data.sessionState.phase, 'greeting');
+  assert.equal(greetRepeat.data.sessionState.questionNumber, 0);
+
+  // Confirm ready -> Q1
+  const q1 = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Yes, I am ready',
+    remainingSeconds: 890
+  }, cookie);
+  assert.equal(q1.status, 200);
+  assert.equal(q1.data.action, 'question');
+  assert.equal(q1.data.sessionState.questionNumber, 1);
+  const q1Text = q1.data.sessionState.currentQuestion.text;
+
+  // Multiple natural repeat phrases must all repeat Q1 without advancing or grading
+  for (const phrase of [
+    'repeat it',
+    'once again please',
+    'what was the question?',
+    'Sorry my audio cut out, could you say the question one more time?'
+  ]) {
+    const rep = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+      transcript: phrase,
+      remainingSeconds: 880
+    }, cookie);
+    assert.equal(rep.status, 200);
+    assert.equal(rep.data.action, 'repeat', `Expected repeat for "${phrase}"`);
+    assert.ok(rep.data.spokenText.includes(q1Text), `Expected repeated text for "${phrase}"`);
+    assert.equal(rep.data.sessionState.questionNumber, 1);
+  }
+
+  // Clarifying question about code vs verbal format
+  const clarifyCode = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Should I write code in the editor or just explain verbally?',
+    remainingSeconds: 870
+  }, cookie);
+  assert.equal(clarifyCode.status, 200);
+  assert.equal(clarifyCode.data.action, 'clarify');
+  assert.match(clarifyCode.data.spokenText, /code editor/i);
+  assert.equal(clarifyCode.data.sessionState.questionNumber, 1);
+  assert.equal(clarifyCode.data.sessionState.currentQuestion.text, q1Text);
+
+  // Clarifying question about assumptions/constraints
+  const clarifyAssume = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Can I assume the input has no duplicates or empty values?',
+    remainingSeconds: 860
+  }, cookie);
+  assert.equal(clarifyAssume.status, 200);
+  assert.equal(clarifyAssume.data.action, 'clarify');
+  assert.match(clarifyAssume.data.spokenText, /assumption/i);
+  assert.equal(clarifyAssume.data.sessionState.questionNumber, 1);
+
+  // Meta question about remaining time
+  const metaTime = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'How much time is left?',
+    remainingSeconds: 615
+  }, cookie);
+  assert.equal(metaTime.status, 200);
+  assert.equal(metaTime.data.action, 'clarify');
+  assert.match(metaTime.data.spokenText, /10 minutes and 15 seconds/i);
+  assert.equal(metaTime.data.sessionState.questionNumber, 1);
+
+  // Hint request must still refuse strictly
+  const hintReq = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Can you give me a hint to solve this?',
+    remainingSeconds: 600
+  }, cookie);
+  assert.equal(hintReq.status, 200);
+  assert.equal(hintReq.data.action, 'no_hint');
+  assert.equal(hintReq.data.spokenText, interviewAgent.HINT_REFUSAL_MESSAGE);
+
+  // Off-topic answer should score low on relevance without being praised
+  const offTopic = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'I like pizza and pasta because cheese tastes delicious for example with basil.',
+    remainingSeconds: 580
+  }, cookie);
+  assert.equal(offTopic.status, 200);
+  assert.equal(offTopic.data.reactionSentiment, 'supportive');
+
+  const endRes = await requestJson('POST', `/api/interview/sessions/${sid}/end`, {
+    remainingSeconds: 570
+  }, cookie);
+  assert.equal(endRes.status, 200);
+  // Only the actual answer turn (offTopic) should have been evaluated, not repeat/clarify/no_hint turns
+  assert.equal(endRes.data.report.evaluatedCount, 1);
+  assert.ok(endRes.data.report.overallScore100 < 40, `Expected off-topic score < 40, got ${endRes.data.report.overallScore100}`);
+
+  // Delivery coaching should capture clarifying questions, repeat requests, hint requests, and actionable next-interview tips
+  const dc = endRes.data.report.deliveryCoaching;
+  assert.ok(dc && dc.dimensions);
+  assert.equal(dc.observedSignals.clarifyingQuestionsAsked, 3);
+  assert.equal(dc.observedSignals.repeatRequests, 5);
+  assert.equal(dc.observedSignals.hintRequests, 1);
+  assert.ok(Array.isArray(dc.nextInterviewImprovements) && dc.nextInterviewImprovements.length >= 3);
+});
+
+test('Post-interview report scores way of answering, clarity, confidence, and behavior and tailors next-interview coaching', async () => {
+  const login = await requestJson('POST', '/api/auth/login', {
+    email: 'alpha@example.com',
+    password: 'password123'
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.cookie;
+
+  // 1. Confident, structured session
+  const strongSess = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'Technical',
+    track: 'Technical Interview',
+    role: 'Backend Engineer',
+    technology: 'Node.js',
+    difficulty: 'Medium',
+    durationMinutes: 15,
+    numQuestions: 2,
+    interviewerGender: 'male'
+  }, cookie);
+  const strongId = strongSess.data.sessionId;
+  await requestJson('POST', `/api/interview/sessions/${strongId}/turn`, { transcript: 'Yes, I am ready' }, cookie);
+  await requestJson('POST', `/api/interview/sessions/${strongId}/turn`, {
+    transcript: 'First, synchronous execution blocks the thread until completion, whereas asynchronous non-blocking I/O delegates work to libuv or the OS kernel. Because Node.js runs JavaScript on a single event loop, using promises ensures high throughput. For example, in my project I built an API gateway using async Redis cache-aside lookups, which handles 10x concurrent traffic cleanly.'
+  }, cookie);
+  const strongEnd = await requestJson('POST', `/api/interview/sessions/${strongId}/end`, {}, cookie);
+  const strongDc = strongEnd.data.report.deliveryCoaching;
+  assert.ok(strongDc.dimensions.answerStructure.score100 >= 65);
+  assert.ok(strongDc.dimensions.clarity.score100 >= 65);
+  assert.ok(strongDc.dimensions.confidence.score100 >= 65);
+  assert.ok(strongDc.dimensions.behavior.score100 >= 75);
+
+  // 2. Tentative, filler-heavy session with integrity pause
+  const weakSess = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'Behavioral',
+    track: 'Behavioral Interview',
+    role: 'Software Engineer',
+    technology: 'General',
+    difficulty: 'Medium',
+    durationMinutes: 15,
+    numQuestions: 2,
+    interviewerGender: 'female'
+  }, cookie);
+  const weakId = weakSess.data.sessionId;
+  await requestJson('POST', `/api/interview/sessions/${weakId}/turn`, { transcript: 'I am ready' }, cookie);
+  await requestJson('POST', `/api/interview/sessions/${weakId}/pause`, {
+    paused: true,
+    integrityEvent: { type: 'tab_hidden', detail: 'Switched tab' }
+  }, cookie);
+  await requestJson('POST', `/api/interview/sessions/${weakId}/pause`, { paused: false }, cookie);
+  await requestJson('POST', `/api/interview/sessions/${weakId}/turn`, {
+    transcript: 'Um maybe like I guess I sort of basically just talked to my friend and maybe stuff worked out, I am not sure.'
+  }, cookie);
+  const weakEnd = await requestJson('POST', `/api/interview/sessions/${weakId}/end`, {}, cookie);
+  const weakDc = weakEnd.data.report.deliveryCoaching;
+
+  assert.ok(weakDc.dimensions.confidence.score100 < strongDc.dimensions.confidence.score100);
+  assert.ok(weakDc.dimensions.clarity.score100 < strongDc.dimensions.clarity.score100);
+  assert.ok(weakDc.dimensions.behavior.score100 < strongDc.dimensions.behavior.score100);
+  assert.ok(weakDc.observedSignals.fillerCount >= 3);
+  assert.ok(weakDc.observedSignals.hedgeCount >= 3);
+  assert.ok(weakDc.observedSignals.integrityEvents >= 1);
+  assert.ok(weakDc.nextInterviewImprovements.some(t => /STAR/i.test(t)));
+});

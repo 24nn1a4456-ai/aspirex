@@ -472,7 +472,11 @@
       var label = isAI ? interviewerName : "You (Candidate)";
       var tag = t.type === "no-hint"
         ? '<span class="turn-tag warn">Strict Mode</span>'
-        : (t.type === "followup" ? '<span class="turn-tag">Follow-up</span>' : "");
+        : (t.type === "followup"
+          ? '<span class="turn-tag">Follow-up</span>'
+          : (t.type === "repeat"
+            ? '<span class="turn-tag">Repeated</span>'
+            : (t.type === "clarify" ? '<span class="turn-tag">Clarification</span>' : "")));
       return (
         '<div class="transcript-msg ' + (isAI ? "ai" : "user") + '">' +
           '<div class="transcript-meta"><b>' + esc(label) + '</b>' + tag + '</div>' +
@@ -556,8 +560,8 @@
     }
 
     var readyBtn = $("btn-confirm-ready");
-    if (readyBtn && sess.phase !== "greeting") {
-      readyBtn.style.display = "none";
+    if (readyBtn) {
+      readyBtn.style.display = sess.phase === "greeting" ? "inline-flex" : "none";
     }
 
     // Show/hide coding editor dynamically for Coding or Mixed interviews
@@ -1072,7 +1076,13 @@
 
     if (!text && !codeText.trim()) return;
 
-    if (studioState.voiceEngine) studioState.voiceEngine.clearDraftTranscript();
+    if (studioState.liveAvatarSession) {
+      try { studioState.liveAvatarSession.interrupt(); } catch (e) {}
+    }
+    if (studioState.voiceEngine) {
+      studioState.voiceEngine.stopAISpeech(false);
+      studioState.voiceEngine.clearDraftTranscript();
+    }
 
     studioState.isProcessingTurn = true;
     studioState.pendingTurnPayload = {
@@ -1857,6 +1867,54 @@
         '</div>'
       : '';
 
+    var delivery = report.deliveryCoaching || null;
+    var deliveryDims = (delivery && delivery.dimensions) || {};
+    var deliveryOrder = [
+      ["answerStructure", "Way of Answering & Structure"],
+      ["clarity", "Communication Clarity"],
+      ["confidence", "Confidence & Assertiveness"],
+      ["behavior", "Interview Behavior & Composure"]
+    ];
+    var deliveryHtml = delivery
+      ? '<div class="prediction-analytics-card" style="margin-top:20px">' +
+          '<div class="prediction-header">' +
+            '<div>' +
+              '<span class="chip" style="font-size:0.74rem">🗣️ Delivery, Clarity, Behavior &amp; Confidence</span>' +
+              '<h3 style="margin:6px 0 4px">How You Answered &amp; Next-Interview Coaching</h3>' +
+              '<p style="color:var(--mut);font-size:0.86rem;margin:0">' + esc(delivery.summary || "") + '</p>' +
+            '</div>' +
+            '<div class="prediction-gauge-box">' +
+              '<div class="prediction-pct">' + Number(delivery.overallDeliveryScore100 || 0) + '%</div>' +
+              '<small>Delivery Score</small>' +
+            '</div>' +
+          '</div>' +
+          '<div class="prediction-tiers-grid">' +
+            deliveryOrder.map(function (entry) {
+              var k = entry[0];
+              var fallbackLbl = entry[1];
+              var item = deliveryDims[k] || { label: fallbackLbl, score100: 0, status: "Not Assessed", observation: "", improvement: "" };
+              return (
+                '<div class="tier-bar-item">' +
+                  '<div class="rubric-label"><span>' + esc(item.label) + '</span><b>' + Number(item.score100 || 0) + ' / 100</b></div>' +
+                  '<div class="rubric-bar"><i style="width:' + Math.min(100, Math.max(0, Number(item.score100 || 0))) + '%"></i></div>' +
+                  '<small style="color:var(--a);font-weight:600;display:block;margin-top:6px">' + esc(item.status || "") + '</small>' +
+                  (item.observation ? '<p style="font-size:0.8rem;color:var(--mut);margin:6px 0 4px;line-height:1.4"><b>Observed:</b> ' + esc(item.observation) + '</p>' : '') +
+                  (item.improvement ? '<p style="font-size:0.8rem;margin:4px 0 0;line-height:1.4"><b>Next Interview:</b> ' + esc(item.improvement) + '</p>' : '') +
+                '</div>'
+              );
+            }).join("") +
+          '</div>' +
+          (delivery.nextInterviewImprovements && delivery.nextInterviewImprovements.length
+            ? '<div class="card" style="margin-top:12px;padding:14px 16px">' +
+                '<h4 style="margin:0 0 8px">🚀 Priority Improvements for Your Next Interview</h4>' +
+                '<ul style="margin:0;padding-left:18px;font-size:0.86rem;color:var(--mut);line-height:1.55">' +
+                  delivery.nextInterviewImprovements.map(function (tip) { return '<li>' + esc(tip) + '</li>'; }).join("") +
+                '</ul>' +
+              '</div>'
+            : '') +
+        '</div>'
+      : '';
+
     var proctorBannerHtml = (report.terminatedByProctor || report.terminationReason)
       ? '<div style="margin-bottom:18px;padding:12px 16px;border-radius:12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;text-align:left">' +
           '<b>🚫 Session Ended Automatically (Proctoring Lock)</b>' +
@@ -1893,6 +1951,8 @@
 
         '<h3 style="margin:22px 0 8px">Category-Wise Performance (6 Evaluation Dimensions)</h3>' +
         '<div class="rubric-grid">' + categoryBarsHtml + '</div>' +
+
+        deliveryHtml +
 
         '<div id="studio-perf-radar-mount" style="margin:20px 0"></div>' +
 
@@ -2096,7 +2156,7 @@
       }
     };
 
-    $("btn-send-typed").onclick = function () {
+    function sendTypedOrDraft() {
       var inp = $("studio-typed-input");
       if (!inp) return;
       var val = inp.value.trim();
@@ -2108,9 +2168,19 @@
         return;
       }
       inp.value = "";
-      if ($("btn-confirm-ready")) $("btn-confirm-ready").style.display = "none";
       submitTurn(finalAnswer || "Please review my submitted code solution.");
-    };
+    }
+
+    $("btn-send-typed").onclick = sendTypedOrDraft;
+    var typedInp = $("studio-typed-input");
+    if (typedInp) {
+      typedInp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          sendTypedOrDraft();
+        }
+      });
+    }
   }
 
   window.AspirexInterviewStudio = {

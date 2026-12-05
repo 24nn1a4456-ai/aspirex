@@ -317,7 +317,7 @@ function isHintOrHelpRequest(text) {
     /\b(tell|give|show|reveal)\b.*\b(answer|solution|code)\b/,
     /\bwhat('?s| is) the (answer|solution)\b/,
     /\bhow (do|should|can) i (solve|answer|do) (this|it)\b/,
-    /\bexplain (this|the question|how to solve|the answer)\b/,
+    /\bexplain (how to solve|the answer|the solution)\b/,
     /\bhelp me (solve|answer|with this)\b/,
     /\bsuggest\b.*\bkeywords?\b/,
     /\bcan you complete\b/
@@ -329,15 +329,129 @@ function isRepeatQuestionRequest(text) {
   const norm = String(text || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
   if (!norm) return false;
   const words = norm.split(' ').filter(Boolean);
-  if (words.length > 14) return false;
-  return /\b(repeat|say that again|say it again|pardon|come again|didn'?t catch|did not catch|hear that again|restate|ask again)\b/.test(norm);
+  if (words.length > 26) return false;
+  if (words.length > 14 && /\b(because|therefore|for example|the complexity is|my approach|situation|task|action|result)\b/.test(norm)) {
+    return false;
+  }
+  const repeatPatterns = [
+    /\brepeat\b/,
+    /\bonce again\b/,
+    /\bone more time\b/,
+    /\bonce more\b/,
+    /\b(say|ask|read|tell me|speak)\s+(it|that|the question|this)?\s*again\b/,
+    /\b(pardon|pardon me|come again|restate)\b/,
+    /\b(didn'?t|did not|couldn'?t|could not|can'?t|cannot)\s+(catch|hear|get|understand)\b/,
+    /\bhear (that|it|the question) again\b/,
+    /\bmissed (that|it|the question|what you (said|asked))\b/,
+    /\bwhat (was|is) (the|your) question\b/,
+    /\bwhat did you (ask|say)\b/,
+    /\bwhat are you asking\b/,
+    /^(sorry\s+what|excuse me|say what)$/
+  ];
+  return repeatPatterns.some(rx => rx.test(norm));
 }
 
 function isReadyConfirmation(text) {
   const norm = String(text || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
   if (!norm) return false;
-  if (/\b(not ready|wait|hold on|one second|give me a moment|no)\b/.test(norm)) return false;
-  return /\b(yes|yeah|yep|ready|sure|okay|ok|let'?s go|let'?s start|let'?s begin|begin|start|go ahead|i am ready|i'?m ready)\b/.test(norm) || norm.split(' ').length >= 2;
+  if (isRepeatQuestionRequest(text) || isHintOrHelpRequest(text)) return false;
+  if (String(text || '').includes('?')) return false;
+  if (/^(what|how|why|when|where|who|which|can you|could you|would you)\b/.test(norm)) return false;
+  if (/\b(not ready|not yet|wait|hold on|one second|give me a moment|no)\b/.test(norm)) return false;
+  return /\b(yes|yeah|yep|ready|sure|okay|ok|let'?s go|let'?s start|let'?s begin|begin|start|go ahead|i am ready|i'?m ready|proceed|continue|good to go|sounds good|all set|definitely|of course)\b/.test(norm);
+}
+
+function isMetaInterviewQuestion(text) {
+  const norm = String(text || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!norm || norm.split(' ').length > 20) return false;
+  return (
+    /\b(how much time|time left|time remaining|how many minutes)\b/.test(norm) ||
+    /\b(how many questions|questions left|questions remaining|what question number|which question)\b/.test(norm) ||
+    /\b(what topic|what is the topic|what role|what difficulty|which track)\b/.test(norm)
+  );
+}
+
+function buildMetaInterviewResponse(session, text) {
+  const norm = String(text || '').toLowerCase();
+  const mins = Math.floor((Number(session.remainingSeconds) || 0) / 60);
+  const secs = Math.floor((Number(session.remainingSeconds) || 0) % 60);
+  const timeStr = mins > 0 ? `${mins} minute${mins === 1 ? '' : 's'} and ${secs} second${secs === 1 ? '' : 's'}` : `${secs} seconds`;
+  const totalQ = Number(session.targetQuestions) || 4;
+  const currentQNum = Number(session.questionNumber) || 0;
+  const remainingQ = Math.max(0, totalQ - currentQNum);
+
+  const parts = [];
+  if (/\b(time|minutes)\b/.test(norm)) {
+    parts.push(`You have ${timeStr} remaining in this interview.`);
+  }
+  if (/\b(question|questions|far)\b/.test(norm)) {
+    if (session.phase === 'greeting' || !session.currentQuestion) {
+      parts.push(`We haven't started the ${totalQ} interview questions yet.`);
+    } else {
+      parts.push(`We are currently on question ${currentQNum} of ${totalQ} (${remainingQ} main question${remainingQ === 1 ? '' : 's'} remaining after this).`);
+    }
+  }
+  if (/\b(topic|role|difficulty|track)\b/.test(norm) || !parts.length) {
+    parts.push(`This is a ${session.currentDifficulty || session.difficulty}-level ${session.track} for ${session.role}, currently focused on ${session.currentTopic || session.track}.`);
+  }
+
+  if (session.currentQuestion) {
+    parts.push(`Here is the current question again: ${session.currentQuestion.text}`);
+  } else {
+    parts.push('Whenever you are ready, just say "I am ready" to begin.');
+  }
+  return parts.join(' ');
+}
+
+function isClarificationRequest(text, codeText) {
+  const raw = String(text || '').trim();
+  const norm = raw.toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!norm) return false;
+  const cleanCode = String(codeText || '').replace(/\/\/.*|#.*/g, '').replace(/\b(todo|pass)\b/gi, '').trim();
+  if (cleanCode.length > 35 && /\b(return|for|while|if|map|set|dict|class|function|def|=>)\b/i.test(cleanCode)) {
+    return false;
+  }
+  const words = norm.split(' ').filter(Boolean);
+  if (words.length > 28) return false;
+  if (words.length > 16 && /\b(because|therefore|for example|first|second|o\(n\)|o\(1\)|time complexity|space complexity|situation|task|action|result)\b/.test(norm)) {
+    return false;
+  }
+  const hasQuestionMark = raw.includes('?') && words.length <= 24;
+  const startsInterrogative = /^(can i|could i|should i|do i|do we|did you|do you|are we|is it|is this|is there|would you|what do you mean|what does|which |how should i|could you clarify|can you clarify|clarify|rephrase|explain the question|explain what you mean)\b/.test(norm);
+  const hasClarifyPhrase = /\b(clarify|rephrase|meaning of|what do you mean|what does .+ mean|can i assume|should i assume|write code or|code or explain|verbal or code|which language|what language|time or space|what constraints|any constraints|edge cases to)\b/.test(norm);
+  return hasQuestionMark || startsInterrogative || hasClarifyPhrase;
+}
+
+function buildLocalClarificationResponse(session, activeQ, candidateQuestion) {
+  const norm = String(candidateQuestion || '').toLowerCase();
+  const topic = (activeQ && activeQ.topic) || session.currentTopic || session.track;
+  const qText = (activeQ && activeQ.text) || '';
+
+  if (/\b(code|coding|implement|write|editor|verbal|explain|pseudocode)\b/.test(norm)) {
+    if ((activeQ && activeQ.isCoding) || session.interviewType === 'Coding') {
+      return `You can write your implementation in the code editor and walk me through your logic, edge cases, and time/space complexity verbally. Let's continue with the question: ${qText}`;
+    }
+    return `A clear verbal or typed conceptual explanation works best here—you don't need to write full code unless a short snippet helps illustrate your point. Whenever you're ready, please answer: ${qText}`;
+  }
+
+  if (/\b(language|javascript|python|java|c\+\+|typescript|sql)\b/.test(norm)) {
+    const lang = session.language || session.technology || 'your preferred programming language';
+    return `You are welcome to use ${lang}, or whichever supported language you are most comfortable with in the editor. Please go ahead with your approach for: ${qText}`;
+  }
+
+  if (/\b(assume|assumption|constraint|sorted|duplicate|empty|null|negative|size|range|input|output|scale|single server|distributed)\b/.test(norm)) {
+    return `Good clarifying question. You can state reasonable assumptions explicitly—such as input size, edge cases like empty or duplicate values, or scale constraints—and explain how your approach handles them. Please share your answer to: ${qText}`;
+  }
+
+  if (/\b(time|space|complexity|optimize|big o)\b/.test(norm)) {
+    return `Focus on an efficient solution and explain both the time and space complexity trade-offs clearly. Please proceed with your answer to: ${qText}`;
+  }
+
+  if (/\b(rephrase|clarify|explain|mean|meaning|understand|break down)\b/.test(norm)) {
+    return `Sure—without giving away hints, this question on ${topic} is asking you to explain the core mechanism, key trade-offs, and how you would apply it in practice. Here is the question again: ${qText}`;
+  }
+
+  return `Good question. Keep your focus on ${topic} within a ${session.role} context, state any reasonable assumptions you make, and walk through your reasoning clearly. Here is the question again: ${qText}`;
 }
 
 function buildTopicsPool(config) {
@@ -409,7 +523,8 @@ STRICT INTERVIEW RULES (NON-NEGOTIABLE):
    - NEVER disclose evaluation scores, rubrics, or internal judgments during the interview.
    - If the candidate asks for a hint, help, or the answer, say verbatim: "${HINT_REFUSAL_MESSAGE}"
 5. Keep each spoken turn concise (2 to 4 sentences) so the conversation flows naturally like a real human interview.
-6. If the candidate asks you to repeat the question, repeat it clearly without giving extra hints.`;
+6. If the candidate asks you to repeat the question (e.g., "repeat it", "once again", "say that again"), repeat the exact current question clearly once again without advancing or giving extra hints.
+7. If the candidate asks a clarifying question about constraints, format, or scope, analyze what they asked, answer accurately and concisely without hints, and keep the current question active until they answer.`;
 }
 
 function createInterviewSession(user, body, env) {
@@ -642,9 +757,25 @@ function createOpenAIRealtimeSession(env, session) {
 }
 
 // Calibrated local semantic evaluator across all 6 core criteria
+function normalizeForKeywordMatching(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\bhashmap\b/g, 'hash map')
+    .replace(/\bdictionary\b/g, 'hash map')
+    .replace(/\bnon[\s-]?blocking\b/g, 'non-blocking')
+    .replace(/\btrade[\s-]?offs?\b/g, 'trade-off')
+    .replace(/\bcache[\s-]?aside\b/g, 'cache-aside')
+    .replace(/\bwrite[\s-]?through\b/g, 'write-through')
+    .replace(/\bhttp[\s-]?only\b/g, 'httponly')
+    .replace(/\bsame[\s-]?site\b/g, 'samesite')
+    .replace(/\blinear time\b/g, 'o(n)')
+    .replace(/\bconstant time\b/g, 'o(1)')
+    .replace(/\blogarithmic time\b/g, 'o(log n)');
+}
+
 function evaluateLocally(questionObj, answerText, codeText, session) {
   const combined = `${answerText || ''} ${codeText || ''}`.trim();
-  const norm = combined.toLowerCase();
+  const norm = normalizeForKeywordMatching(combined);
   const words = norm.split(/[^a-z0-9_+#.-]+/).filter(Boolean);
   const uniqueWords = new Set(words);
   const wordCount = words.length;
@@ -677,6 +808,7 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
 
   const kwRatio = keywords.length ? matchedKeywords.length / keywords.length : Math.min(1, uniqueWords.size / 20);
   const lengthFactor = Math.min(1, wordCount / 48);
+  const isOffTopic = !isNonAnswer && !hasTopicGrounding && !hasSubstantiveCode && keywords.length > 0;
 
   let technicalCorrectness;
   let conceptualUnderstanding;
@@ -692,6 +824,13 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
     relevance = 2.0;
     problemSolvingAbility = 1.5;
     completeness = 1.5;
+  } else if (isOffTopic) {
+    technicalCorrectness = 2.0;
+    conceptualUnderstanding = 2.2;
+    communicationClarity = clamp10(3.2 + (hasStructure ? 1.0 : 0.3));
+    relevance = 1.8;
+    problemSolvingAbility = 2.2;
+    completeness = 2.0;
   } else {
     const isBehavioral = session && (session.interviewType === 'Behavioral' || session.interviewType === 'HR');
     const domainBonus = isBehavioral ? (hasStarMarkers ? 1.4 : 0) : ((mentionsComplexity ? 1.1 : 0) + (hasSubstantiveCode ? 1.2 : 0));
@@ -723,6 +862,7 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
 
   const weaknesses = [];
   if (isNonAnswer) weaknesses.push('Response lacked actionable concepts or explanation—attempt a structured walkthrough even when unsure.');
+  else if (isOffTopic) weaknesses.push(`Response did not directly address the question's core topic (${questionObj ? questionObj.topic : session.currentTopic}).`);
   if (missedKeywords.length) weaknesses.push(`Could deepen coverage of: ${missedKeywords.slice(0, 3).join(', ')}.`);
   if (!hasExample) weaknesses.push('Adding a concrete real-world example or scenario would strengthen the answer.');
   if (wordCount < 25) weaknesses.push('Response was relatively brief; expand on how and why the mechanism works.');
@@ -836,6 +976,11 @@ function buildContextualReaction(session, evalObj, answerText) {
     return { sentiment: 'supportive', leadIn };
   }
 
+  if (evalObj.relevance <= 2.5) {
+    const leadIn = `That didn't quite address the core focus of ${session.currentTopic || 'the question'}, so let's recalibrate with a fresh prompt.`;
+    return { sentiment: 'supportive', leadIn };
+  }
+
   const leadIn = `I see what you're aiming for, though that misses the core mechanism behind ${session.currentTopic || 'the prompt'}. Let's recalibrate with a fresh question.`;
   return { sentiment: 'supportive', leadIn };
 }
@@ -851,22 +996,31 @@ function selectLocalNextQuestion(session, lastEval, lastAnswerText) {
 
   if (canFollowUp && lastEval && (lastEval.verdict === 'partially_correct' || lastEval.verdict === 'correct')) {
     const topic = currentQ.topic || session.currentTopic;
-    let followText;
-    if (lastEval.verdict === 'correct') {
-      followText = `${reaction.leadIn} To test this at a higher bar on ${topic}, how would your approach change under high scale, concurrency, or strict edge-case constraints?`;
+    const qType = currentQ.questionType || session.interviewType;
+    let followQuestion;
+    if (qType === 'Coding' || currentQ.isCoding) {
+      followQuestion = lastEval.verdict === 'correct'
+        ? `To take this further on ${topic}, how would your solution handle edge cases like empty or extreme inputs, and could you optimize the time or space complexity any further?`
+        : `Before we move on from ${topic}, could you trace through a concrete input example step by step and state the exact time and space complexity?`;
+    } else if (qType === 'HR' || qType === 'Behavioral') {
+      followQuestion = lastEval.verdict === 'correct'
+        ? `Looking back on that experience in ${topic}, what measurable outcome did it produce and what would you do differently next time?`
+        : `To round out your example on ${topic}, what specific actions did you personally take, and what was the final result or lesson learned?`;
     } else {
-      followText = `${reaction.leadIn} Before we move on from ${topic}, could you walk me through a concrete real-world scenario or failure case where this design could break?`;
+      followQuestion = lastEval.verdict === 'correct'
+        ? `To test this at a higher bar on ${topic}, how would your approach change under high scale, concurrency, or strict reliability constraints?`
+        : `Before we move on from ${topic}, could you walk me through a concrete real-world scenario or failure case where this design could break?`;
     }
-    if (!isDuplicateQuestion(followText, session.previousQuestions)) {
+    if (!isDuplicateQuestion(followQuestion, session.previousQuestions)) {
       return {
         isFollowUp: true,
         action: 'ask_followup',
         reactionSentiment: reaction.sentiment,
-        questionType: currentQ.questionType || session.interviewType,
+        questionType: qType,
         topic,
         difficulty: targetDifficulty,
-        questionText: followText,
-        spokenResponse: followText,
+        questionText: followQuestion,
+        spokenResponse: `${reaction.leadIn} ${followQuestion}`,
         keywords: currentQ.keywords || [],
         modelAnswer: currentQ.modelAnswer || '',
         isCoding: Boolean(currentQ.isCoding),
@@ -993,9 +1147,12 @@ async function processCandidateTurn(session, payload, callGeminiJson, env, db) {
     };
   }
 
-  // 2. Repeat-Question Check
-  if (session.currentQuestion && isRepeatQuestionRequest(answerText)) {
-    const repeatText = `Of course. Here is the question again: ${session.currentQuestion.text}`;
+  // 2. Repeat-Question Check (works in both greeting & questioning phases)
+  if (isRepeatQuestionRequest(answerText)) {
+    const greetingFallback = (session.transcript.find(t => t.speaker === 'interviewer' && t.type === 'greeting') || {}).text || buildGreetingMessage(session);
+    const repeatText = session.currentQuestion
+      ? `Of course. Here is the question again: ${session.currentQuestion.text}`
+      : `Of course. ${greetingFallback}`;
     session.transcript.push({
       id: 'turn_' + crypto.randomUUID(),
       speaker: 'interviewer',
@@ -1010,11 +1167,44 @@ async function processCandidateTurn(session, payload, callGeminiJson, env, db) {
     };
   }
 
+  // 2b. Meta-interview question check (time left, question count, topic)
+  if (isMetaInterviewQuestion(answerText)) {
+    const metaText = buildMetaInterviewResponse(session, answerText);
+    session.transcript.push({
+      id: 'turn_' + crypto.randomUUID(),
+      speaker: 'interviewer',
+      type: 'clarify',
+      text: metaText,
+      timestamp: new Date().toISOString()
+    });
+    return {
+      action: 'clarify',
+      spokenText: metaText,
+      sessionState: getClientSafeSessionState(session)
+    };
+  }
+
   const hasGemini = Boolean(String(env.GEMINI_API_KEY || '').trim());
 
   // 3. Greeting -> Question 1 Transition
   if (session.phase === 'greeting') {
-    if (!isReadyConfirmation(answerText) && answerText.split(/\s+/).length < 6) {
+    if (isClarificationRequest(answerText, codeText)) {
+      const clarifyGreeting = `This is a ${session.difficulty}-level ${session.track} (${session.interviewType}) for ${session.role}${session.technology ? ` focusing on ${session.technology}` : ''}. I will ask one question at a time and follow up on your answers. Whenever you're ready for the first question, just say "I am ready".`;
+      session.transcript.push({
+        id: 'turn_' + crypto.randomUUID(),
+        speaker: 'interviewer',
+        type: 'clarify',
+        text: clarifyGreeting,
+        timestamp: new Date().toISOString()
+      });
+      return {
+        action: 'clarify',
+        spokenText: clarifyGreeting,
+        sessionState: getClientSafeSessionState(session)
+      };
+    }
+
+    if (!isReadyConfirmation(answerText)) {
       const nudge = 'Take your time. Just say "I am ready" whenever you want me to ask the first question.';
       session.transcript.push({
         id: 'turn_' + crypto.randomUUID(),
@@ -1119,8 +1309,56 @@ Return strictly valid JSON:
     };
   }
 
-  // 4. Evaluate current question's answer (PRIVATE — never exposed until interview ends!)
+  // 4. Analyze whether candidate is asking a clarifying question before grading as an answer
   const activeQ = session.currentQuestion;
+  if (activeQ && isClarificationRequest(answerText, codeText)) {
+    let clarifyText = '';
+    if (hasGemini) {
+      try {
+        const clarifyPrompt = `You are ${session.avatar.interviewerName}, conducting a ${session.interviewType} interview (${session.track}) for ${session.role}.
+Current Question (Topic: ${activeQ.topic}, Difficulty: ${activeQ.difficulty}):
+"${activeQ.text}"
+
+The candidate just asked or said:
+"""
+${answerText.slice(0, 1200)}
+"""
+
+Analyze what they asked and respond directly, clearly, and accurately in 2-3 sentences:
+- Clarify scope, format (code vs verbal), assumptions, or terminology neutrally.
+- STRICT NO-HINTS POLICY: NEVER give hints, clues, algorithm steps, or solutions.
+- End by inviting them to answer the current question.
+
+Return strictly valid JSON:
+{
+  "spokenResponse": "<direct helpful clarification without hints + prompt to continue>"
+}`;
+        const { parsed } = await callGeminiJson(clarifyPrompt, 0.3, 400);
+        if (parsed && parsed.spokenResponse) {
+          clarifyText = String(parsed.spokenResponse).trim();
+        }
+      } catch (e) {
+        // Fallback to local clarification analyzer
+      }
+    }
+    if (!clarifyText) {
+      clarifyText = buildLocalClarificationResponse(session, activeQ, answerText);
+    }
+    session.transcript.push({
+      id: 'turn_' + crypto.randomUUID(),
+      speaker: 'interviewer',
+      type: 'clarify',
+      text: clarifyText,
+      timestamp: new Date().toISOString()
+    });
+    return {
+      action: 'clarify',
+      spokenText: clarifyText,
+      sessionState: getClientSafeSessionState(session)
+    };
+  }
+
+  // 5. Evaluate current question's answer (PRIVATE — never exposed until interview ends!)
   let evalObj = null;
   let aiNextTurn = null;
   let evalSource = 'local-adaptive';
@@ -1161,13 +1399,15 @@ Score 1.0 to 10.0 on all 6 required criteria:
 Accept technically valid alternative explanations. Classify verdict as "correct" (>=7.2 avg), "partially_correct" (4.5-7.1), or "incorrect" (<4.5).
 
 PART B — ADAPTIVE NEXT SPOKEN INTERVIEWER RESPONSE:
-- If candidate scored strong (>=7.8), increase nextDifficulty (up to Hard). If weak (<4.8), decrease nextDifficulty (down to Easy).
-- Style: ${PERSONALITY_PROMPTS[session.avatar.interviewerPersonality]}
-- NEVER reveal scores, weaknesses, hints, missing concepts, keywords, or the correct answer!
-- Acknowledge briefly and naturally, then either:
-  * If Should Conclude = YES: thank the candidate warmly/professionally and tell them the interview is now complete.
-  * Else if followUpDepth == 0 and answer was partially_correct or strong enough to probe deeper: ask a contextual follow-up (deeper concept, practical scenario, or edge case) based on what they just said.
-  * Else: smoothly transition to the next pending topic within ${session.interviewType} (${session.technology || 'General'}) with a fresh, non-repeated question.
+- If candidate is actually asking a clarifying question or asking to repeat instead of giving an answer: set "nextAction": "clarify" (or "repeat"), answer what they asked neutrally without hints, and DO NOT conclude or advance to a new question.
+- Otherwise, evaluate and respond:
+  * If candidate scored strong (>=7.8), increase nextDifficulty (up to Hard). If weak (<4.8), decrease nextDifficulty (down to Easy).
+  * Style: ${PERSONALITY_PROMPTS[session.avatar.interviewerPersonality]}
+  * NEVER reveal scores, weaknesses, hints, missing concepts, keywords, or the correct answer!
+  * Acknowledge briefly and naturally, then either:
+    - If Should Conclude = YES: thank the candidate warmly/professionally and tell them the interview is now complete.
+    - Else if followUpDepth == 0 and answer was partially_correct or strong enough to probe deeper: ask a contextual follow-up (deeper concept, practical scenario, or edge case) based on what they just said.
+    - Else: smoothly transition to the next pending topic within ${session.interviewType} (${session.technology || 'General'}) with a fresh, non-repeated question.
 
 Return strictly valid JSON:
 {
@@ -1189,16 +1429,46 @@ Return strictly valid JSON:
     "improvementRecommendations": ["<rec1>", "<rec2>"],
     "recommendedTopics": ["<topic1>", "<topic2>"]
   },
-  "nextAction": "ask_followup" | "move_next_topic" | "conclude",
+  "nextAction": "clarify" | "repeat" | "ask_followup" | "move_next_topic" | "conclude",
   "reactionSentiment": "positive" | "probing" | "supportive",
   "nextTopic": "<topic>",
   "nextDifficulty": "Easy" | "Medium" | "Hard",
   "nextIsCoding": <boolean>,
-  "nextQuestionText": "<standalone question text, or empty if conclude>",
-  "spokenResponse": "<react directly and accurately to what the candidate just said in 1 sentence, then ask the next question (2-4 sentences total, zero hints/scores)>"
+  "nextQuestionText": "<standalone question text, or empty if conclude/clarify/repeat>",
+  "spokenResponse": "<react directly and accurately to what the candidate just said or asked in 1 sentence, then clarify/repeat or ask the next question (2-4 sentences total, zero hints/scores)>"
 }`;
 
       const { parsed } = await callGeminiJson(prompt, 0.35, 2000);
+      if (parsed && parsed.nextAction === 'repeat' && activeQ) {
+        const repeatText = `Of course. Here is the question again: ${activeQ.text}`;
+        session.transcript.push({
+          id: 'turn_' + crypto.randomUUID(),
+          speaker: 'interviewer',
+          type: 'repeat',
+          text: repeatText,
+          timestamp: new Date().toISOString()
+        });
+        return {
+          action: 'repeat',
+          spokenText: repeatText,
+          sessionState: getClientSafeSessionState(session)
+        };
+      }
+      if (parsed && parsed.nextAction === 'clarify' && parsed.spokenResponse && activeQ) {
+        const clarifySpoken = String(parsed.spokenResponse).trim();
+        session.transcript.push({
+          id: 'turn_' + crypto.randomUUID(),
+          speaker: 'interviewer',
+          type: 'clarify',
+          text: clarifySpoken,
+          timestamp: new Date().toISOString()
+        });
+        return {
+          action: 'clarify',
+          spokenText: clarifySpoken,
+          sessionState: getClientSafeSessionState(session)
+        };
+      }
       if (parsed && parsed.evaluation && parsed.spokenResponse) {
         const ev = parsed.evaluation;
         const tc = clamp10(ev.technicalCorrectness, 5);
@@ -1423,7 +1693,14 @@ async function syncRealtimeTurn(session, payload, callGeminiJson, env, db) {
       };
       if (db) models.recordQuestion(db, session, session.currentQuestion, session.questionNumber);
     }
-  } else if (speaker === 'candidate' && session.currentQuestion && !isHintOrHelpRequest(text) && !isRepeatQuestionRequest(text)) {
+  } else if (
+    speaker === 'candidate' &&
+    session.currentQuestion &&
+    !isHintOrHelpRequest(text) &&
+    !isRepeatQuestionRequest(text) &&
+    !isMetaInterviewQuestion(text) &&
+    !isClarificationRequest(text, payload.code || '')
+  ) {
     const evalObj = evaluateLocally(session.currentQuestion, text, payload.code || '', session);
     let responseRecId = null;
     if (db) {
@@ -1591,6 +1868,223 @@ function buildPerformancePredictions(session, evaluated, categoryPerf, overallSc
   };
 }
 
+function buildBehavioralAndDeliveryAssessment(session, evaluated, categoryPerf) {
+  const clampPct = v => Math.min(98, Math.max(10, Math.round(v)));
+  const statusOf = score100 => (score100 >= 75 ? 'Strong' : (score100 >= 55 ? 'Developing' : 'Needs Improvement'));
+
+  const transcript = Array.isArray(session.transcript) ? session.transcript : [];
+  const integrityEvents = Array.isArray(session.integrityEvents) ? session.integrityEvents : [];
+  const hintRefusals = transcript.filter(t => t.speaker === 'interviewer' && t.type === 'no-hint').length;
+  const clarifyTurns = transcript.filter(t => t.speaker === 'interviewer' && t.type === 'clarify').length;
+  const repeatTurns = transcript.filter(t => t.speaker === 'interviewer' && t.type === 'repeat').length;
+
+  const answers = evaluated.map(e => String(e.candidateAnswer || '').replace(/\n\[Code\][\s\S]*$/m, '').trim());
+  const count = evaluated.length;
+
+  if (!count) {
+    return {
+      overallDeliveryScore100: 0,
+      summary: 'No evaluated answers were recorded in this session, so delivery and behavioral coaching could not be scored.',
+      dimensions: {
+        answerStructure: { label: 'Way of Answering & Structure', score100: 0, status: 'Not Assessed', observation: 'No answers submitted.', improvement: 'Complete at least 2–3 questions to unlock personalized structure feedback.' },
+        clarity: { label: 'Communication Clarity', score100: 0, status: 'Not Assessed', observation: 'No answers submitted.', improvement: 'Practice delivering clear 60–90 second answers in your next session.' },
+        confidence: { label: 'Confidence & Assertiveness', score100: 0, status: 'Not Assessed', observation: 'No answers submitted.', improvement: 'Speak decisively and walk through your thinking aloud even on unfamiliar prompts.' },
+        behavior: { label: 'Interview Behavior & Composure', score100: 0, status: 'Not Assessed', observation: 'No answers submitted.', improvement: 'Stay focused in the interview window and engage naturally with follow-up prompts.' }
+      },
+      observedSignals: {
+        avgWordsPerAnswer: 0,
+        fillerCount: 0,
+        hedgeCount: 0,
+        decisiveCount: 0,
+        clarifyingQuestionsAsked: clarifyTurns,
+        repeatRequests: repeatTurns,
+        hintRequests: hintRefusals,
+        integrityEvents: integrityEvents.length
+      },
+      nextInterviewImprovements: [
+        'Complete a full mock interview session from start to finish to receive detailed communication, confidence, and behavioral coaching.'
+      ]
+    };
+  }
+
+  let totalWords = 0;
+  let structuredCount = 0;
+  let exampleCount = 0;
+  let fillerCount = 0;
+  let hedgeCount = 0;
+  let decisiveCount = 0;
+  let unsureCount = 0;
+
+  for (const ans of answers) {
+    const lower = ans.toLowerCase();
+    const words = lower.split(/[^a-z0-9_+#.-]+/).filter(Boolean);
+    totalWords += words.length;
+
+    if (/\b(first|second|third|finally|step|because|therefore|since|trade-?off|situation|task|action|result|summary)\b/i.test(lower) || words.length >= 34) {
+      structuredCount += 1;
+    }
+    if (/\b(for example|e\.g\.|instance|suppose|scenario|in practice|in my project|at work|like when)\b/i.test(lower)) {
+      exampleCount += 1;
+    }
+    const fillers = lower.match(/\b(um+|uh+|like|you know|basically|actually|stuff|things|kind of|sort of)\b/g);
+    if (fillers) fillerCount += fillers.length;
+
+    const hedges = lower.match(/\b(i think|maybe|probably|i guess|might be|not sure|unsure|i don'?t know|no idea|sorry)\b/g);
+    if (hedges) hedgeCount += hedges.length;
+
+    const decisives = lower.match(/\b(because|therefore|specifically|in my experience|i built|i implemented|the trade-?off|complexity|handles|ensures|guarantees)\b/g);
+    if (decisives) decisiveCount += decisives.length;
+
+    if (/\b(i don'?t know|no idea|not sure|skip|pass|cannot answer)\b/i.test(lower) && words.length < 18) {
+      unsureCount += 1;
+    }
+  }
+
+  const avgWords = Math.round(totalWords / count);
+  const structureRatio = structuredCount / count;
+  const exampleRatio = exampleCount / count;
+  const avgFillers = fillerCount / count;
+  const avgHedges = hedgeCount / count;
+  const avgDecisive = decisiveCount / count;
+
+  const cc100 = categoryPerf.communicationClarity ? categoryPerf.communicationClarity.score100 : 50;
+  const rl100 = categoryPerf.relevance ? categoryPerf.relevance.score100 : 50;
+  const ps100 = categoryPerf.problemSolvingAbility ? categoryPerf.problemSolvingAbility.score100 : 50;
+  const co100 = categoryPerf.completeness ? categoryPerf.completeness.score100 : 50;
+
+  // 1. Way of Answering & Structure
+  const structureRaw = co100 * 0.45 + ps100 * 0.25 + structureRatio * 22 + exampleRatio * 12 - (avgWords < 16 ? 12 : 0);
+  const answerStructureScore = clampPct(structureRaw);
+  const structureObs = avgWords < 16
+    ? `Answers averaged ${avgWords} words and were often too brief to show full reasoning.`
+    : (structureRatio >= 0.6
+      ? `Answers averaged ${avgWords} words with clear logical signposting and ${exampleCount} practical example(s).`
+      : `Answers averaged ${avgWords} words, but lacked consistent step-by-step framing or concrete examples.`);
+  const structureImp = avgWords < 18
+    ? 'For your next interview, expand brief answers using a 3-part frame: Core Answer -> Mechanism/Reasoning -> Real-World Example or Edge Case.'
+    : (exampleRatio < 0.5
+      ? 'Ground every explanation with one concrete project example, metric, or failure scenario to make your way of answering stand out.'
+      : 'Keep using clear step-by-step signposting ("First... Trade-off... Example...") and trim any repetitive phrasing.');
+
+  // 2. Communication Clarity
+  const clarityRaw = cc100 * 0.65 + rl100 * 0.3 + (avgWords >= 18 && avgWords <= 140 ? 8 : -6) - Math.min(18, avgFillers * 5);
+  const clarityScore = clampPct(clarityRaw);
+  const clarityObs = fillerCount > count * 1.5
+    ? `Detected ${fillerCount} filler/hedging words (e.g., "like", "basically", "sort of") across ${count} response(s), which softened clarity.`
+    : (rl100 < 55
+      ? `Responses occasionally drifted from what the prompt specifically asked (relevance ${rl100}/100).`
+      : `Delivered focused, easy-to-follow explanations with minimal filler language (${fillerCount} filler marker(s)).`);
+  const clarityImp = fillerCount > count * 1.5
+    ? 'Pause silently for 1–2 seconds before speaking instead of filling silence with "um", "like", or "basically"—this immediately sharpens clarity.'
+    : (rl100 < 65
+      ? 'Start each response by directly answering the exact question in sentence one before adding supporting context.'
+      : 'Maintain your concise, direct phrasing and verify each key term you mention is tied directly back to the prompt.');
+
+  // 3. Confidence & Assertiveness
+  const confidenceRaw = 56 + avgDecisive * 8 + (cc100 - 50) * 0.35 - avgHedges * 9 - unsureCount * 12 - hintRefusals * 6;
+  const confidenceScore = clampPct(confidenceRaw);
+  const confidenceObs = (unsureCount > 0 || avgHedges > 1.2)
+    ? `Observed ${hedgeCount} tentative phrase(s) (e.g., "maybe", "I guess", "not sure") and ${unsureCount} unanswered/low-confidence turn(s).`
+    : `Projected steady ownership and decisive phrasing (${decisiveCount} assertive marker(s) across ${count} response(s)).`;
+  const confidenceImp = (unsureCount > 0 || avgHedges > 1.0)
+    ? 'Replace hesitant openers ("I think maybe...") with confident framing ("My approach is..."), and when unsure, reason aloud from first principles instead of stopping short.'
+    : 'Continue speaking with conviction while stating assumptions and trade-offs explicitly so interviewers trust your engineering judgment.';
+
+  // 4. Interview Behavior, Composure & Engagement
+  const offTopicCount = evaluated.filter(e => Number(e.relevance || 5) <= 2.5).length;
+  const behaviorRaw = 84 - integrityEvents.length * 14 - (session.terminatedByProctor ? 18 : 0) - hintRefusals * 8 - offTopicCount * 10 + Math.min(8, clarifyTurns * 4);
+  const behaviorScore = clampPct(behaviorRaw);
+  const behaviorParts = [];
+  if (integrityEvents.length || session.terminatedByProctor) {
+    behaviorParts.push(`${integrityEvents.length} focus/tab integrity event(s) occurred`);
+  } else {
+    behaviorParts.push('maintained clean tab/window focus throughout');
+  }
+  if (hintRefusals > 0) behaviorParts.push(`requested hints ${hintRefusals} time(s) under strict mode`);
+  if (clarifyTurns > 0) behaviorParts.push(`asked ${clarifyTurns} clarifying question(s)`);
+  if (repeatTurns > 0) behaviorParts.push(`asked to repeat ${repeatTurns} time(s)`);
+  const behaviorObs = `Candidate ${behaviorParts.join(', ')}.`;
+
+  let behaviorImp = 'Keep up the composed, attentive interview demeanor—stay present, listen carefully, and ask targeted clarifying questions before diving into complex problems.';
+  if (integrityEvents.length || session.terminatedByProctor) {
+    behaviorImp = 'Close external tabs and notifications before your next interview so you maintain uninterrupted focus and avoid proctoring flags.';
+  } else if (hintRefusals > 0) {
+    behaviorImp = 'Avoid asking the interviewer for hints or answers; instead, ask clarifying scope questions (constraints, edge cases) and talk through your own hypotheses.';
+  } else if (offTopicCount > 0) {
+    behaviorImp = 'If you miss part of a question, ask the interviewer to repeat it once rather than guessing or answering a different topic.';
+  }
+
+  const overallDeliveryScore100 = Math.round((answerStructureScore + clarityScore + confidenceScore + behaviorScore) / 4);
+
+  const dims = {
+    answerStructure: {
+      label: 'Way of Answering & Structure',
+      score100: answerStructureScore,
+      status: statusOf(answerStructureScore),
+      observation: structureObs,
+      improvement: structureImp
+    },
+    clarity: {
+      label: 'Communication Clarity',
+      score100: clarityScore,
+      status: statusOf(clarityScore),
+      observation: clarityObs,
+      improvement: clarityImp
+    },
+    confidence: {
+      label: 'Confidence & Assertiveness',
+      score100: confidenceScore,
+      status: statusOf(confidenceScore),
+      observation: confidenceObs,
+      improvement: confidenceImp
+    },
+    behavior: {
+      label: 'Interview Behavior & Composure',
+      score100: behaviorScore,
+      status: statusOf(behaviorScore),
+      observation: behaviorObs,
+      improvement: behaviorImp
+    }
+  };
+
+  // Prioritize next-interview improvements from weakest dimensions + track-specific habits
+  const sortedDims = Object.values(dims).sort((a, b) => a.score100 - b.score100);
+  const nextInterviewImprovements = [];
+  for (const d of sortedDims) {
+    if (!nextInterviewImprovements.includes(d.improvement)) {
+      nextInterviewImprovements.push(d.improvement);
+    }
+  }
+  if (session.interviewType === 'HR' || session.interviewType === 'Behavioral') {
+    nextInterviewImprovements.push('Use the STAR method (Situation, Task, Action, Result with measurable impact) for every behavioral story in your next interview.');
+  } else if (session.interviewType === 'Coding') {
+    nextInterviewImprovements.push('Before coding, state your assumptions, walk through a small example, compare brute-force vs optimal Big-O complexity, and test edge cases.');
+  } else {
+    nextInterviewImprovements.push('Lead with a crisp 1-sentence thesis, explain the core mechanism and trade-offs, and finish with a real-world failure case or example.');
+  }
+
+  const strongest = sortedDims[sortedDims.length - 1];
+  const weakest = sortedDims[0];
+  const summary = `Delivery & behavioral readiness scored ${overallDeliveryScore100}/100. Strongest area: ${strongest.label} (${strongest.score100}/100). Highest-leverage upgrade for your next interview: ${weakest.label} (${weakest.score100}/100).`;
+
+  return {
+    overallDeliveryScore100,
+    summary,
+    dimensions: dims,
+    observedSignals: {
+      avgWordsPerAnswer: avgWords,
+      fillerCount,
+      hedgeCount,
+      decisiveCount,
+      clarifyingQuestionsAsked: clarifyTurns,
+      repeatRequests: repeatTurns,
+      hintRequests: hintRefusals,
+      integrityEvents: integrityEvents.length
+    },
+    nextInterviewImprovements: nextInterviewImprovements.slice(0, 5)
+  };
+}
+
 function finalizeSessionReport(session, db) {
   session.status = 'ended';
   session.phase = 'ended';
@@ -1668,9 +2162,13 @@ function finalizeSessionReport(session, db) {
     return out;
   };
 
+  const deliveryCoaching = buildBehavioralAndDeliveryAssessment(session, evaluated, categoryWisePerformance);
   const strengths = uniq(evaluated.flatMap(e => e.strengths || []), 5);
   const weaknesses = uniq(evaluated.flatMap(e => e.weaknesses || []), 5);
-  const suggestedImprovements = uniq(evaluated.flatMap(e => e.improvementRecommendations || []), 5);
+  const suggestedImprovements = uniq([
+    ...deliveryCoaching.nextInterviewImprovements,
+    ...evaluated.flatMap(e => e.improvementRecommendations || [])
+  ], 6);
   const recommendedLearningTopics = uniq([
     ...evaluated.flatMap(e => e.recommendedTopics || []),
     ...evaluated.flatMap(e => e.missingOrIncorrectConcepts || [])
@@ -1684,6 +2182,12 @@ function finalizeSessionReport(session, db) {
   }));
 
   const practiceRoadmap = buildPersonalizedPracticeRoadmap(session, categoryWisePerformance, recommendedLearningTopics, evaluated);
+  if (practiceRoadmap && Array.isArray(practiceRoadmap.phases) && practiceRoadmap.phases[1] && deliveryCoaching.nextInterviewImprovements.length) {
+    practiceRoadmap.phases[1].tasks = uniq([
+      ...deliveryCoaching.nextInterviewImprovements.slice(0, 2),
+      ...(practiceRoadmap.phases[1].tasks || [])
+    ], 4);
+  }
   const predictions = buildPerformancePredictions(session, evaluated, categoryWisePerformance, overallScore100);
 
   let grade = 'Strong Practice Readiness';
@@ -1740,6 +2244,7 @@ function finalizeSessionReport(session, db) {
     suggestedImprovedAnswers,
     suggestedImprovements,
     recommendedLearningTopics,
+    deliveryCoaching,
     practiceRoadmap,
     predictions,
     integrityEvents: session.integrityEvents,
