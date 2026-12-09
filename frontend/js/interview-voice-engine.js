@@ -253,7 +253,6 @@
           }
         };
 
-<<<<<<< HEAD
         var serverRecorder = null;
         var serverChunks = [];
         function startServerAudioFallback() {
@@ -288,12 +287,6 @@
             }
           } else if (errCode === "audio-capture" && callbacks.onError) {
             callbacks.onError("No microphone was detected for speech recognition.");
-=======
-        recognition.onerror = function (ev) {
-          recognitionActive = false;
-          if (ev && ev.error === "not-allowed" && callbacks.onError) {
-            callbacks.onError("Microphone permission denied for speech recognition.");
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
           }
         };
 

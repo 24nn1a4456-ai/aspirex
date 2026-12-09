@@ -25,7 +25,6 @@
 
 ---
 
-<<<<<<< HEAD
 ## 🚀 Quick Start Guide
 
 ### Option 1: Running in Google Antigravity
@@ -43,10 +42,6 @@
 ---
 
 ### Option 2: Running with Node.js (Any Terminal)
-=======
-
-### Option 1: Running with Node.js (Any Terminal)
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 
 Ensure [Node.js](https://nodejs.org/) (v16 or higher) is installed.
 

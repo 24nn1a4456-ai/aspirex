@@ -59,7 +59,6 @@ function loadEnv() {
 
 const ENV = loadEnv();
 const GEMINI_API_KEY = (ENV.GEMINI_API_KEY || '').trim();
-<<<<<<< HEAD
 const SARVAM_API_KEY = (ENV.SARVAM_API_KEY || '').trim();
 const ADMIN_USERNAME = (ENV.ADMIN_USERNAME || 'admin123').trim();
 const ADMIN_PASSWORD = (ENV.ADMIN_PASSWORD || 'aspirex2026');
@@ -75,8 +74,6 @@ function getAuthenticatedAdmin(req, db) {
   if (!payload || payload.role !== 'admin' || !payload.username) return null;
   return { username: payload.username, role: 'admin' };
 }
-=======
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 const RESEND_API_KEY = (ENV.RESEND_API_KEY || '').trim();
 const RESEND_FROM_EMAIL = (ENV.RESEND_FROM_EMAIL || '').trim();
 const APP_BASE_URL = (ENV.APP_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -434,15 +431,9 @@ function validateCandidateAnswer({ question, answer, code, isCoding }) {
   const blockedPlaceholders = new Set([
     'idk', 'i dont know', "i don't know", 'dont know', 'nothing', 'none', 'na', 'n a',
     'skip', 'pass', 'test', 'testing', 'hello', 'hi', 'asdf', 'qwerty', 'xyz', 'abc',
-<<<<<<< HEAD
     'no idea', 'not sure', 'blah', 'lorem ipsum', 'please review my submitted code solution'
   ]);
   if ((!isCoding || !codeText) && blockedPlaceholders.has(normalized)) {
-=======
-    'no idea', 'not sure', 'blah', 'lorem ipsum'
-  ]);
-  if (!isCoding && blockedPlaceholders.has(normalized)) {
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     return { valid: false, reason: 'Placeholder text cannot be graded as an interview answer. Provide your reasoning or use "Skip Question".' };
   }
 
@@ -876,7 +867,6 @@ function saveConversationalSummaryToHistory(db, user, session, report) {
 async function handleRequest(req, res) {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
-<<<<<<< HEAD
   const origin = req.headers.origin;
   if (origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -890,8 +880,6 @@ async function handleRequest(req, res) {
     return res.end();
   }
 
-=======
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   const urlPath = (req.url || '/').split('?')[0];
 
   // ── 1. Authentication & Per-Student Session Endpoints ──
@@ -1947,7 +1935,6 @@ Rules:
     }
   }
 
-<<<<<<< HEAD
   if (urlPath === '/api/interview/stt/transcribe' && req.method === 'POST') {
     const user = getAuthenticatedUser(req, readDb());
     if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to transcribe audio.' });
@@ -2010,9 +1997,6 @@ Rules:
   }
 
   if ((urlPath === '/api/ai/speech' || urlPath === '/api/tts/speak') && req.method === 'POST') {
-=======
-  if (urlPath === '/api/ai/speech' && req.method === 'POST') {
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     const user = getAuthenticatedUser(req, readDb());
     if (!user) {
       return sendJson(res, 401, { success: false, error: 'Please sign in to use the AI interviewer voice.' });
@@ -2028,11 +2012,7 @@ Rules:
     try {
       const body = await readJsonBody(req, 32 * 1024);
       const text = String(body.text || '').trim();
-<<<<<<< HEAD
       const voice = body.voice === 'Puck' ? 'Puck' : (body.voice === 'Kore' ? 'Kore' : (body.gender === 'male' ? 'Puck' : 'Kore'));
-=======
-      const voice = body.voice === 'Puck' ? 'Puck' : body.voice === 'Kore' ? 'Kore' : '';
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
       const personality = ['professional', 'friendly', 'strict-corporate'].includes(body.personality)
         ? body.personality
         : 'professional';
@@ -2406,7 +2386,6 @@ ${resumeText.slice(0, 6000)}
     }
   }
 
-<<<<<<< HEAD
   // ── 3b. React Interview Studio Compatibility Routes (/api/interview/session/*) ──
   if (urlPath === '/api/interview/session' && req.method === 'POST') {
     const user = getAuthenticatedUser(req, readDb());
@@ -2681,60 +2660,6 @@ ${resumeText.slice(0, 6000)}
   }
 
   return sendJson(res, 404, { success: false, error: 'Not found' });
-=======
-  // ── 4. Static Asset Serving (Block server/secret files) ──
-  const cleanUrl = urlPath;
-  let safePath = path.normalize(decodeURIComponent(cleanUrl)).replace(/^(\.\.[\/\\])+/, '');
-  if (safePath === '/' || safePath === '\\' || safePath === '') {
-    safePath = 'index.html';
-  }
-  const relPath = safePath.replace(/^[\/\\]+/, '');
-  const lowerRel = relPath.toLowerCase();
-
-  if (
-    lowerRel === '.env' ||
-    lowerRel === '.env.example' ||
-    lowerRel === 'server.js' ||
-    lowerRel === 'package.json' ||
-    lowerRel === 'supabase_schema.sql' ||
-    lowerRel.startsWith('.data') ||
-    lowerRel.startsWith('.git')
-  ) {
-    res.statusCode = 403;
-    res.setHeader('Content-Type', 'text/plain');
-    return res.end('403 - Forbidden');
-  }
-
-  const filePath = path.join(FRONTEND_DIR, relPath);
-  if (!filePath.startsWith(FRONTEND_DIR)) {
-    res.statusCode = 403;
-    return res.end('403 - Forbidden');
-  }
-
-  fs.stat(filePath, (err, stats) => {
-    if (err || !stats.isFile()) {
-      if (cleanUrl.includes('favicon')) {
-        const favPath = path.join(FRONTEND_DIR, 'assets', 'favicon.svg');
-        if (fs.existsSync(favPath)) {
-          res.statusCode = 200;
-          res.setHeader('Content-Type', 'image/svg+xml');
-          return fs.createReadStream(favPath).pipe(res);
-        }
-      }
-      res.statusCode = 404;
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.end('<h1>404 - File Not Found</h1>');
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    res.statusCode = 200;
-    res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
-    if (ext === '.html' || ext === '.css' || ext === '.js') {
-      res.setHeader('Cache-Control', 'no-store');
-    }
-    fs.createReadStream(filePath).pipe(res);
-  });
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 }
 
 function createAppServer() {

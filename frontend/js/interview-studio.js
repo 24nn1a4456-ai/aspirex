@@ -61,13 +61,10 @@
   function removeIntegrityListeners() {
     if (studioState._onVisibility) {
       document.removeEventListener("visibilitychange", studioState._onVisibility);
-<<<<<<< HEAD
       if (studioState._onCopyPaste) {
         document.removeEventListener("copy", studioState._onCopyPaste);
         document.removeEventListener("paste", studioState._onCopyPaste);
       }
-=======
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
       studioState._onVisibility = null;
     }
     if (studioState._onFullscreen) {
@@ -715,7 +712,6 @@
       reconnectSession();
     };
 
-<<<<<<< HEAD
     studioState._onCopyPaste = function (e) {
       if (!studioState.session) return;
       e.preventDefault();
@@ -726,9 +722,6 @@
     document.addEventListener("visibilitychange", studioState._onVisibility);
     document.addEventListener("copy", studioState._onCopyPaste);
     document.addEventListener("paste", studioState._onCopyPaste);
-=======
-    document.addEventListener("visibilitychange", studioState._onVisibility);
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     window.addEventListener("blur", studioState._onWindowBlur);
     window.addEventListener("focus", studioState._onWindowFocus);
     window.addEventListener("hashchange", studioState._onHashChange);
@@ -857,7 +850,6 @@
     }
   }
 
-<<<<<<< HEAD
   function formatSpeechText(raw) {
     return String(raw || "")
       .replace(/\s*\/\s*/g, ", ")
@@ -865,19 +857,14 @@
       .trim();
   }
 
-=======
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   function speakInterviewerLine(text, onDone) {
     if (studioState.isEnded || studioState.isPaused) {
       if (onDone) onDone();
       return;
     }
 
-<<<<<<< HEAD
     text = formatSpeechText(text);
 
-=======
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     var interviewerName = (studioState.session && studioState.session.avatar && studioState.session.avatar.interviewerName) || "AI Interviewer";
     updateSubtitleBar(interviewerName, text, 0, 1, false);
 
@@ -2198,12 +2185,8 @@
       var draftVoice = studioState.voiceEngine ? studioState.voiceEngine.getCurrentDraftTranscript() : "";
       var finalAnswer = val || draftVoice;
       var codeEl = $("code-editor-input");
-<<<<<<< HEAD
       var hasCode = Boolean(codeEl && codeEl.value.trim());
       if (!finalAnswer && !hasCode) {
-=======
-      if (!finalAnswer && !(codeEl && codeEl.value.trim())) {
->>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
         notify("Please enter your response or speak into your microphone.");
         return;
       }
