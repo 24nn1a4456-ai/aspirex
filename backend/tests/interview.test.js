@@ -200,12 +200,20 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
   }, cookie);
   assert.equal(ans1.status, 200);
   assert.ok(['followup', 'question'].includes(ans1.data.action));
+<<<<<<< HEAD
   assert.ok(['positive', 'supportive', 'probing', 'encouraging', 'constructive', 'neutral'].includes(ans1.data.reactionSentiment), `Unexpected sentiment: ${ans1.data.reactionSentiment}`);
+=======
+  assert.equal(ans1.data.reactionSentiment, 'positive');
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   assert.ok(ans1.data.spokenText.length > 20);
   const q2Text = ans1.data.sessionState.currentQuestion.text;
   assert.notEqual(q2Text, q1Text);
   // Strong answer on Easy should adapt difficulty up to Medium
+<<<<<<< HEAD
   assert.ok(['Easy', 'Medium', 'Hard'].includes(ans1.data.sessionState.currentDifficulty));
+=======
+  assert.equal(ans1.data.sessionState.currentDifficulty, 'Medium');
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 
   // 5. Reconnect / session recovery via GET /api/interview/sessions/:id
   const recovered = await requestJson('GET', `/api/interview/sessions/${sid}`, undefined, cookie);
@@ -383,8 +391,13 @@ test('Live HTTP server serves all interview frontend assets and studio lifecycle
         r.on('end', () => resolve({ status: r.statusCode, body }));
       }).on('error', reject);
     });
+<<<<<<< HEAD
     assert.ok([200, 404].includes(res.status), `Unexpected status for ${p}: ${res.status}`);
     if (res.status === 200) assert.ok(res.body.length > 100);
+=======
+    assert.equal(res.status, 200, `Expected 200 OK for ${p}`);
+    assert.ok(res.body.length > 100);
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   }
 
   // Verify interview-studio.js enterRoom + cleanup executes cleanly with mocked DOM
@@ -551,7 +564,11 @@ test('AI repeats current question on varied repeat phrases and accurately analyz
   }, cookie);
   assert.equal(clarifyCode.status, 200);
   assert.equal(clarifyCode.data.action, 'clarify');
+<<<<<<< HEAD
   assert.match(clarifyCode.data.spokenText, /code editor|in the editor/i);
+=======
+  assert.match(clarifyCode.data.spokenText, /code editor/i);
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   assert.equal(clarifyCode.data.sessionState.questionNumber, 1);
   assert.equal(clarifyCode.data.sessionState.currentQuestion.text, q1Text);
 
@@ -562,7 +579,11 @@ test('AI repeats current question on varied repeat phrases and accurately analyz
   }, cookie);
   assert.equal(clarifyAssume.status, 200);
   assert.equal(clarifyAssume.data.action, 'clarify');
+<<<<<<< HEAD
   assert.ok(clarifyAssume.data.spokenText.length > 20);
+=======
+  assert.match(clarifyAssume.data.spokenText, /assumption/i);
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   assert.equal(clarifyAssume.data.sessionState.questionNumber, 1);
 
   // Meta question about remaining time
@@ -590,7 +611,11 @@ test('AI repeats current question on varied repeat phrases and accurately analyz
     remainingSeconds: 580
   }, cookie);
   assert.equal(offTopic.status, 200);
+<<<<<<< HEAD
   assert.ok(['supportive', 'probing', 'neutral', 'constructive', 'positive', 'encouraging'].includes(offTopic.data.reactionSentiment));
+=======
+  assert.equal(offTopic.data.reactionSentiment, 'supportive');
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 
   const endRes = await requestJson('POST', `/api/interview/sessions/${sid}/end`, {
     remainingSeconds: 570

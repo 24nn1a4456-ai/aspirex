@@ -4466,6 +4466,7 @@ header nav a,
   box-shadow: 0 16px 32px rgba(15, 23, 42, 0.16) !important;
 }
 #t-home .card h3 { color: #ffffff !important; }
+<<<<<<< HEAD
 #t-home .card p { color: rgba(255, 255, 255, 0.92) !important; }
 
 #t-home .card:nth-child(2n + 1),
@@ -4482,6 +4483,21 @@ header nav a,
 }
 #t-notes .card:nth-child(2n + 2) .note-rect-banner {
   background: linear-gradient(135deg, #ea580c 0%, #f97316 100%) !important;
+=======
+#t-home .card p { color: rgba(255, 255, 255, 0.9) !important; }
+
+#t-home .card:nth-child(4n + 1) {
+  background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%) !important;
+}
+#t-home .card:nth-child(4n + 2) {
+  background: linear-gradient(135deg, #065f46 0%, #10b981 100%) !important;
+}
+#t-home .card:nth-child(4n + 3) {
+  background: linear-gradient(135deg, #4c1d95 0%, #8b5cf6 100%) !important;
+}
+#t-home .card:nth-child(4n + 4) {
+  background: linear-gradient(135deg, #9a3412 0%, #f97316 100%) !important;
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 }
 
 
@@ -4494,6 +4510,7 @@ header nav a,
   border-color: var(--bdr, rgba(15, 23, 42, 0.08)) !important;
 }
 .course-card h3 {
+<<<<<<< HEAD
   color: var(--ink, var(--fg, #0f172a)) !important;
 }
 body.dark .course-card h3,
@@ -4524,6 +4541,9 @@ body.dark .course-card h3,
   #hero-3d-bot-wrap img {
     max-width: 260px !important;
   }
+=======
+  color: var(--fg, #0f172a) !important;
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 }
 
 

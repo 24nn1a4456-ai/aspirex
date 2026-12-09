@@ -495,7 +495,11 @@ function buildGreetingMessage(session) {
   if (personality === 'strict-corporate') {
     return `Hello ${firstName}. I am ${interviewerName}, conducting your ${trackLabel}${topicNote} today. Please answer clearly and concisely. Are you ready to begin?`;
   }
+<<<<<<< HEAD
   return `Hi ${firstName}! I'm ${interviewerName}, and I'm glad to meet you for your ${trackLabel}${topicNote}. Take your time, speak naturally, and let me know when you're ready to begin!`;
+=======
+  return `Good day ${firstName}. Welcome to your ${trackLabel}${topicNote}. I am ${interviewerName}, and I will be conducting your interview today. Are you ready to begin?`;
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 }
 
 function buildRealtimeSystemInstructions(session) {
@@ -818,12 +822,21 @@ function evaluateLocally(questionObj, answerText, codeText, session) {
   let completeness;
 
   if (isNonAnswer) {
+<<<<<<< HEAD
     technicalCorrectness = 0;
     conceptualUnderstanding = 0;
     communicationClarity = 0;
     relevance = 0;
     problemSolvingAbility = 0;
     completeness = 0;
+=======
+    technicalCorrectness = 1.5;
+    conceptualUnderstanding = 1.5;
+    communicationClarity = clamp10(2.5 + Math.min(1.5, wordCount / 8));
+    relevance = 2.0;
+    problemSolvingAbility = 1.5;
+    completeness = 1.5;
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   } else if (isOffTopic) {
     technicalCorrectness = 2.0;
     conceptualUnderstanding = 2.2;

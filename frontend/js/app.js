@@ -116,7 +116,11 @@
 
   function resetStateToGuest() {
     S.user = null;
+<<<<<<< HEAD
     document.body.classList.remove("auth-required");
+=======
+    document.body.classList.add("auth-required");
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     S.enrolled = [];
     S.scores = {};
     S.solved = {};
@@ -324,8 +328,11 @@
 
   // ── Dedicated Authentication Page ────────
   function showAuthGate() {
+<<<<<<< HEAD
     document.body.classList.remove("auth-required");
     return;
+=======
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
     var overlay = $("auth-gate-overlay");
     var cardSlot = $("auth-gate-card-slot");
     if (!overlay || !cardSlot) return;
@@ -3928,7 +3935,11 @@
       '<div>' +
       '<h3 style="margin:0">' + E(S.user.name) + '</h3>' +
       '<p style="color:var(--mut);margin:4px 0">' + E(S.user.email) + (S.user.college ? " · " + E(S.user.college) : "") + '</p>' +
+<<<<<<< HEAD
 
+=======
+      '<span class="tech-tag" style="color:var(--ok);border-color:var(--ok)">Authenticated Student Account</span>' +
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
       '</div>' +
       '</div>' +
       '<button class="btn g" id="lo" style="padding:8px 18px">Log Out</button>' +
@@ -4122,6 +4133,7 @@
     });
   });
 })();
+<<<<<<< HEAD
 
 // Sync published Admin content into student DATA
 (function () {
@@ -4161,3 +4173,5 @@
     })
     .catch(function () {});
 })();
+=======
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68

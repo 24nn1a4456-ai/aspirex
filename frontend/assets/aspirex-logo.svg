@@ -15,5 +15,9 @@
   <path d="M15 39 28 14l13 25M20 30h16" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="41" cy="15" r="3" fill="#A8F5FF"/>
   <path d="M38.5 17.5 35 21" stroke="#A8F5FF" stroke-width="2" stroke-linecap="round"/>
+<<<<<<< HEAD
   <text x="64" y="39" fill="url(#word)" font-family="Sora, 'Plus Jakarta Sans', Arial, sans-serif" font-size="25" font-weight="800" letter-spacing=".15">ASPIREXA</text>
+=======
+  <text x="64" y="39" fill="url(#word)" font-family="Sora, 'Plus Jakarta Sans', Arial, sans-serif" font-size="25" font-weight="800" letter-spacing=".15">ASPIREX</text>
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
 </svg>

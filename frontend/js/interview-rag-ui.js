@@ -416,8 +416,48 @@
       );
     }).join("");
 
+<<<<<<< HEAD
     containerEl.innerHTML = "";
     return;
+=======
+    containerEl.innerHTML =
+      '<div class="perf-report-grid">' +
+        '<div class="perf-hero-card">' +
+          '<div class="perf-hero-left">' +
+            '<span class="perf-pill">OVERALL PERFORMANCE</span>' +
+            '<div class="perf-big-score"><span class="num">' + score + '</span><span class="den">/ 10</span></div>' +
+            '<div class="perf-stars-row">' + starHtml + ' <span class="perf-tier">' + tier + '</span></div>' +
+            '<div class="perf-target-row"><span>TARGET FOR MID-LEVEL ROLE: ' + target + '</span><strong>' + pct + '%</strong></div>' +
+            '<div class="perf-bar-track"><div class="perf-bar-fill" style="width:' + pct + '%"></div></div>' +
+          '</div>' +
+          '<div class="perf-hero-right">' +
+            '<div class="perf-sub-box">' +
+              '<div class="perf-bulb">💡</div>' +
+              '<div class="perf-percentile">' + percentile + '</div>' +
+              '<div class="perf-role-sub">' + String(role).toUpperCase() + '</div>' +
+            '</div>' +
+            '<div class="perf-sub-box quote">' +
+              '<strong>“ Keep Going!</strong>' +
+              '<p>Strive for progress, not perfection.</p>' +
+              '<span>— Unknown</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="perf-matrix-card">' +
+          '<h3>Competency Matrix</h3>' +
+          '<canvas id="competency-radar-canvas" width="280" height="240"></canvas>' +
+        '</div>' +
+      '</div>' +
+      '<div class="perf-breakdown"><h3>RAG-Based Question Breakdown & Improvements</h3>' + itemsHtml + '</div>';
+
+    drawRadarChart(document.getElementById("competency-radar-canvas"), [
+      { label: "Communication", value: comp.communication || 8 },
+      { label: "Role fit", value: comp.roleFit || 8 },
+      { label: "Interaction", value: comp.interaction || 8 },
+      { label: "Pacing", value: comp.pacing || 8 },
+      { label: "Technical", value: comp.technical || 8 }
+    ]);
+>>>>>>> 58e066d431733391901214cbed3977adcb2b6a68
   }
 
   function drawRadarChart(canvas, metrics) {
