@@ -25,23 +25,8 @@
 
 ---
 
-## 🚀 Quick Start Guide
 
-### Option 1: Running in Google Antigravity
-
-1. Open **Google Antigravity**.
-2. Open this folder (`aspirex-Shared`) as your workspace.
-3. Install dependencies and start the project by opening the terminal in Antigravity and running:
-   ```bash
-   npm install
-   npm start
-   ```
-4. Open your browser and navigate to:
-   - **http://localhost:8080/** (or `http://localhost:5500/` / `http://localhost:3000/`)
-
----
-
-### Option 2: Running with Node.js (Any Terminal)
+### Option 1: Running with Node.js (Any Terminal)
 
 Ensure [Node.js](https://nodejs.org/) (v16 or higher) is installed.
 
