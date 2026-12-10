@@ -1,5 +1,5 @@
 (function () {
-  var API = 'http://localhost:3000';
+  var API = (window.ASPIREX_API_BASE) || (window.location.protocol + '//' + window.location.hostname + ':3000');
   var currentTab = 'dashboard';
 
   function $(id) { return document.getElementById(id); }
