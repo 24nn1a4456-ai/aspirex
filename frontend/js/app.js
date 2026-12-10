@@ -399,11 +399,9 @@
       return;
     }
 
-    // ── Route Guard: never render protected content without a session ──
+    // ── Route Guard: auth gate disabled on client; backend APIs enforce 401 ──
     if (PROTECTED_TABS[cur] && !S.user && authReady) {
       showAuthGate();
-      scrollTo(0, 0);
-      return;
     }
 
     // Hide auth gate overlay when viewing public tab or authenticated
