@@ -1,11 +1,25 @@
 # Dependencies
 node_modules/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
 
 # Environment & Credentials
 .env
+.env.*
+!.env.example
 *.local
 *.local.json
 .data/
+
+# Build outputs
+dist/
+build/
+coverage/
+.next/
+.nuxt/
+.pytest_cache/
 
 # System & Temp files
 .DS_Store

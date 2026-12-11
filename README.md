@@ -1,4 +1,8 @@
-﻿# 🎓 ASPIREX
+﻿# Aspirexo
+
+---
+
+# 🎓 ASPIREX
 
 > **Learn · Practice · Get Placed**  
 > An expert-led technical career platform helping students crack placements with interactive courses, structured roadmaps, notes, session recordings, problem-solving trackers, timed mock assessments, and an intelligent AI mock interview simulator.
