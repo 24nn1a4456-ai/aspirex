@@ -1,9 +1,10 @@
 {
   "name": "aspirex-frontend",
   "version": "1.0.0",
-  "description": "ASPIREX Frontend Static Server",
+  "description": "ASPIREX Frontend dev server with API proxy",
   "scripts": {
-    "start": "npx --yes serve -l 4000 .",
-    "dev": "npx --yes serve -l 4000 ."
+    "start": "node dev-server.js",
+    "dev": "node dev-server.js",
+    "serve-static": "npx --yes serve -l 4000 ."
   }
 }

@@ -13,13 +13,19 @@
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=10">
-  <link rel="stylesheet" href="css/auth-gate.css?v=3">
+  <link rel="stylesheet" href="css/style.css?v=11">
+  <link rel="stylesheet" href="css/auth-gate.css?v=6">
   <link rel="stylesheet" href="interview-app/interview-app.css?v=2">
+
+  <!-- Microphone compatibility layer must load before any interview script. -->
+  <script src="js/mic-compat.js?v=1"></script>
 
   <script>
     (function () {
-      var API_ORIGIN = (window.location.port === '3000') ? '' : 'http://localhost:3000';
+      // Production uses same-origin relative "/api" requests. The dev proxy
+      // injects window.ASPIREX_API_BASE when it needs to forward to a backend
+      // on a different origin. Never hard-code a localhost backend here.
+      var API_ORIGIN = window.ASPIREX_API_BASE || '';
       if (!API_ORIGIN) return;
       var origFetch = window.fetch;
       window.fetch = function (input, init) {
@@ -39,7 +45,7 @@
 
 <!-- ─── Header ───────────────────────────── -->
 <header>
-  <a class="logo" href="#home"><img src="assets/aspirex-logo.svg" alt="ASPIREXA"></a>
+  <a class="logo" href="#home"><img src="assets/aspirexa-logo.png" alt="ASPIREXA" width="720" height="260"></a>
   <nav id="nav">
     <a href="#home">Home</a>
     <a href="#courses">Courses</a>
@@ -143,7 +149,7 @@
 
       <!-- Footer -->
       <footer class="f">
-        <b class="logo"><img src="assets/aspirex-logo.svg" alt="ASPIREXA"></b>
+        <b class="logo"><img src="assets/aspirexa-logo.png" alt="ASPIREXA" width="720" height="260"></b>
         <p>Learn · Practice · Get Placed</p>
         <div>
           <a href="#courses">Courses</a>
@@ -286,15 +292,13 @@
 </main>
 
 <!-- Dedicated authentication page; visible until the initial session check completes. -->
-<div id="auth-gate-overlay" style="display:none !important" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" aria-hidden="true">
+<div id="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" aria-hidden="true">
   <div id="auth-gate-inner">
     <div class="auth-brand">
-      <img src="assets/aspirex-logo.svg" alt="ASPIREXA">
-      <span>Student Learning Platform</span>
+      <img src="assets/aspirexa-logo.png" alt="ASPIREXA" width="720" height="260">
     </div>
     <div class="auth-page-grid">
       <section class="auth-welcome">
-        <span class="chip">Learn · Practice · Get Placed</span>
         <h1>Your next skill starts <em>here.</em></h1>
         <p>Build your skills with expert-led courses, clear roadmaps, hands-on practice, and career-focused tools.</p>
         <div class="auth-benefits">
@@ -312,8 +316,7 @@
       </section>
     </div>
     <footer class="auth-footer">
-      <img src="assets/aspirex-logo.svg" alt="ASPIREXA">
-      <span>Learn · Practice · Get Placed</span>
+      <img src="assets/aspirexa-logo.png" alt="ASPIREXA" width="720" height="260">
     </footer>
   </div>
 </div>
@@ -339,8 +342,9 @@
 <script src="js/courses-catalog-override.js"></script>
 <script src="js/roadmaps-levels.js?v=2"></script>
 
-<script type="module" src="interview-app/interview-app.js?v=2"></script>
-<script src="js/app.js?v=16"></script>
+<script type="module" src="interview-app/interview-app.js?v=4"></script>
+<script src="js/app.js?v=20"></script>
+<script src="js/interview-name-fix.js?v=1"></script>
 
 <!-- Counter animation for stats -->
 <script>
@@ -399,7 +403,7 @@
   <div class="page-loader-box">
     <div class="page-loader-logo-wrap">
       <div class="page-loader-ring"></div>
-      <img src="assets/aspirex-logo.svg" alt="ASPIREXA" class="page-loader-logo">
+      <img src="assets/aspirexa-logo-white.png" alt="ASPIREXA" class="page-loader-logo" width="720" height="260">
     </div>
     <div class="page-loader-text">ASPIREXA</div>
   </div>

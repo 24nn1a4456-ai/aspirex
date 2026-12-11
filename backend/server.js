@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const interviewAgent = require('./interview-agent');
 const interviewModels = require('./interview-models');
+const supabaseStore = require('./supabase');
 
 const ROOT = path.resolve(__dirname, '..');
 const FRONTEND_DIR = path.join(ROOT, 'frontend');
@@ -62,6 +63,9 @@ const GEMINI_API_KEY = (ENV.GEMINI_API_KEY || '').trim();
 const SARVAM_API_KEY = (ENV.SARVAM_API_KEY || '').trim();
 const ADMIN_USERNAME = (ENV.ADMIN_USERNAME || 'admin123').trim();
 const ADMIN_PASSWORD = (ENV.ADMIN_PASSWORD || 'aspirex2026');
+const GOOGLE_CLIENT_ID = String(ENV.GOOGLE_CLIENT_ID || '').trim();
+const GOOGLE_CLIENT_SECRET = String(ENV.GOOGLE_CLIENT_SECRET || '').trim();
+const GOOGLE_OAUTH_REDIRECT = String(ENV.GOOGLE_OAUTH_REDIRECT || '').trim();
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const adminLoginAttempts = new Map();
@@ -77,6 +81,10 @@ function getAuthenticatedAdmin(req, db) {
 const RESEND_API_KEY = (ENV.RESEND_API_KEY || '').trim();
 const RESEND_FROM_EMAIL = (ENV.RESEND_FROM_EMAIL || '').trim();
 const APP_BASE_URL = (ENV.APP_BASE_URL || '').trim().replace(/\/+$/, '');
+// Production HTTPS origins get Secure cookies. APP_BASE_URL must be the public
+// https origin; local development keeps plain-HTTP cookies working.
+const COOKIE_SECURE = /^https:\/\//i.test(APP_BASE_URL) ? '; Secure' : '';
+const supabase = supabaseStore.createStore(ENV);
 const passwordResetRequests = new Map();
 const GEMINI_MODELS = [
   (ENV.GEMINI_MODEL || '').trim() || 'gemini-2.5-flash',
@@ -238,12 +246,80 @@ function sanitizeUser(user) {
   };
 }
 
+// ── Supabase account helpers ──
+function findUserByEmail(db, email) {
+  const target = String(email || '').trim().toLowerCase();
+  if (!target) return null;
+  return Object.values((db && db.users) || {}).find(user =>
+    String((user && user.email) || '').trim().toLowerCase() === target
+  ) || null;
+}
+
+function buildStudent({ email, name, college, password, supabaseId, authProvider }) {
+  const uid = 'stu_' + crypto.randomUUID();
+  const record = {
+    id: uid,
+    name: name || String(email || '').split('@')[0],
+    email,
+    college: college || '',
+    createdAt: new Date().toISOString(),
+    enrolled: [],
+    solved: {},
+    testHistory: [],
+    roadmapProgress: {},
+    authProvider: authProvider || 'email'
+  };
+  // Keep a local hash so the account still works if Supabase is unreachable.
+  if (password) {
+    const { salt, hash } = hashPassword(password);
+    record.passwordSalt = salt;
+    record.passwordHash = hash;
+  }
+  if (supabaseId) record.supabaseId = supabaseId;
+  return record;
+}
+
+// Best-effort copy of a verified local account into Supabase. The password is
+// only available at sign-in time, so legacy accounts are linked on their next
+// successful local login rather than at startup.
+async function linkLocalAccountToSupabase(db, user, password) {
+  if (!supabase.isConfigured() || !user || user.supabaseId) return;
+  try {
+    const created = await supabase.createUser({
+      email: user.email,
+      password,
+      name: user.name,
+      college: user.college
+    });
+    if (created.ok) {
+      user.supabaseId = created.id;
+      user.supabaseSyncPending = false;
+      return;
+    }
+    if (created.reason === 'exists') {
+      const existingId = await supabase.findUserIdByEmail(user.email);
+      if (existingId) {
+        user.supabaseId = existingId;
+        user.supabaseSyncPending = false;
+        return;
+      }
+    }
+    if (created.reason === 'unreachable') {
+      user.supabaseSyncPending = true;
+      return;
+    }
+    console.error('Supabase link failed for', user.email, '-', created.message || created.reason);
+  } catch (error) {
+    console.error('Supabase link error for', user.email, '-', error.message);
+  }
+}
+
 function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `cc_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800`);
+  res.setHeader('Set-Cookie', `cc_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax${COOKIE_SECURE}; Max-Age=604800`);
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', 'cc_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  res.setHeader('Set-Cookie', `cc_session=; HttpOnly; Path=/; SameSite=Lax${COOKIE_SECURE}; Max-Age=0`);
 }
 
 function sendPasswordResetEmail(to, resetUrl) {
@@ -327,6 +403,108 @@ function readJsonBody(req, maxBytes = 6 * 1024 * 1024) {
     });
     req.on('error', err => reject(err));
   });
+}
+
+// Read a raw binary/text request body. Used by the React interview bundle,
+// which uploads recorded audio blobs directly instead of JSON.
+function readRawBody(req, maxBytes = 15 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', err => reject(err));
+  });
+}
+
+// Name-aware speech-to-text instruction. The profile name is a spelling hint
+// only: the audio remains the source of truth and names are never inserted.
+function buildSttInstruction(user, body, extra) {
+  const explicit = String(
+    (body && (body.nameHint || body.candidateName || body.speakerName)) || ''
+  ).replace(/[\r\n"]/g, ' ').replace(/\s+/g, ' ').trim();
+  const profile = String((user && user.name) || '').replace(/[\r\n"]/g, ' ').replace(/\s+/g, ' ').trim();
+  const hint = (explicit || profile).slice(0, 80);
+
+  const lines = [
+    'Transcribe the spoken interview answer accurately into plain English text.',
+    'Return ONLY the transcription, with no commentary, labels, or quotation marks.',
+    'Preserve proper nouns, technical terms, and personal names exactly as they are spoken.',
+    'Never invent, add, complete, or guess an initial, title, first name, or surname that was not clearly audible.',
+    'Do not translate, summarize, paraphrase, or rewrite the answer.',
+    'Keep filler words that were actually spoken; do not add words the speaker did not say.',
+    'If a word or name is unclear, transcribe the closest sounds you hear instead of substituting a different name.'
+  ];
+  if (hint) {
+    lines.push(
+      `Spelling hint only: the speaker's profile name is "${hint}". ` +
+      'Use this ONLY to spell that same name when the audio clearly contains it. ' +
+      'Never insert or substitute it, and never complete a partially heard name from this hint. ' +
+      'The audio is always the source of truth.'
+    );
+  }
+  if (extra) lines.push(extra);
+  return lines.join('\n');
+}
+
+// Minimal JSON-over-HTTPS helper (used for the optional Google OAuth flow).
+function requestJsonHttps(options, body) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(options, apiRes => {
+      let data = '';
+      apiRes.on('data', chunk => { data += chunk; });
+      apiRes.on('end', () => {
+        let parsed = null;
+        try { parsed = data ? JSON.parse(data) : null; } catch (e) { parsed = null; }
+        resolve({ statusCode: apiRes.statusCode, data: parsed, raw: data });
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('OAuth provider request timed out.')));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function requestOrigin(req) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = forwardedProto || (req.socket.encrypted ? 'https' : 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+// Public origin where students open the site. In local development the API
+// runs on :3000 while the static frontend runs on :4000, so derive :4000 when
+// APP_BASE_URL is not explicitly configured.
+function publicAppBase(req) {
+  const configured = String(ENV.APP_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  return requestOrigin(req).replace(/:3000$/, ':4000');
+}
+
+function isLoopbackHost(hostname) {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(String(hostname || ''));
+}
+
+function safeReturnTo(value, fallback, allowedOrigin) {
+  try {
+    const fallbackUrl = new URL(fallback);
+    const allowed = allowedOrigin ? new URL(allowedOrigin) : fallbackUrl;
+    const u = new URL(String(value || ''));
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return fallbackUrl.toString();
+    // Allow the configured public origin, plus loopback origins on any dev port.
+    if (u.origin === allowed.origin) return u.toString();
+    if (isLoopbackHost(u.hostname) && isLoopbackHost(allowed.hostname)) return u.toString();
+  } catch (e) {}
+  return fallback;
 }
 
 function getLiveAvatarConfig(env) {
@@ -868,7 +1046,11 @@ async function handleRequest(req, res) {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
   const origin = req.headers.origin;
-  if (origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+  const originAllowed = origin && (
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    (APP_BASE_URL && origin === APP_BASE_URL)
+  );
+  if (originAllowed) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -881,6 +1063,16 @@ async function handleRequest(req, res) {
   }
 
   const urlPath = (req.url || '/').split('?')[0];
+
+  // ── 0. Public Health Check (no secrets, safe for load balancers) ──
+  if (urlPath === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+    return sendJson(res, 200, {
+      success: true,
+      status: 'ok',
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString()
+    });
+  }
 
   // ── 1. Authentication & Per-Student Session Endpoints ──
   if (urlPath === '/api/auth/register' && req.method === 'POST') {
@@ -904,28 +1096,30 @@ async function handleRequest(req, res) {
     if (password.length < 6) return sendJson(res, 400, { success: false, error: 'Password must be at least 6 characters.' });
 
     const db = readDb();
-    const existing = Object.values(db.users).find(u => u.email === email);
+    const existing = findUserByEmail(db, email);
     if (existing) return sendJson(res, 409, { success: false, error: 'An account with this email already exists. Please sign in.' });
 
-    const uid = 'stu_' + crypto.randomUUID();
-    const { salt, hash } = hashPassword(password);
-    const newUser = {
-      id: uid,
-      name,
-      email,
-      college,
-      passwordSalt: salt,
-      passwordHash: hash,
-      createdAt: new Date().toISOString(),
-      enrolled: [],
-      solved: {},
-      testHistory: [],
-      roadmapProgress: {}
-    };
-    db.users[uid] = newUser;
+    let supabaseId = '';
+    let supabaseSyncPending = false;
+    if (supabase.isConfigured()) {
+      const cloud = await supabase.createUser({ email, password, name, college });
+      if (cloud.ok) {
+        supabaseId = cloud.id;
+      } else if (cloud.reason === 'exists') {
+        return sendJson(res, 409, { success: false, error: 'An account with this email already exists. Please sign in.' });
+      } else {
+        // Never block sign-up when the cloud store is down; retry on next login.
+        supabaseSyncPending = true;
+        console.error('Supabase sign-up failed for', email, '-', cloud.message || cloud.reason);
+      }
+    }
+
+    const newUser = buildStudent({ email, name, college, password, supabaseId, authProvider: 'email' });
+    if (supabaseSyncPending) newUser.supabaseSyncPending = true;
+    db.users[newUser.id] = newUser;
     writeDb(db);
 
-    const token = signToken({ uid, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }, db.secret);
+    const token = signToken({ uid: newUser.id, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }, db.secret);
     setSessionCookie(res, token);
     return sendJson(res, 201, {
       success: true,
@@ -950,9 +1144,49 @@ async function handleRequest(req, res) {
     const password = String(body.password || '');
 
     const db = readDb();
-    const user = Object.values(db.users).find(u => u.email === email);
-    if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+    let user = findUserByEmail(db, email);
+
+    // Supabase is the primary password verifier when configured.
+    let cloud = null;
+    if (supabase.isConfigured()) {
+      cloud = await supabase.signIn(email, password);
+    }
+
+    let verified = Boolean(cloud && cloud.ok);
+    if (!verified && user && verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+      // Legacy / offline fallback: local hash still proves the password.
+      verified = true;
+    }
+    if (!verified) {
       return sendJson(res, 401, { success: false, error: 'Invalid email or password.' });
+    }
+
+    if (!user) {
+      // Account lives in Supabase but has not been mirrored locally yet.
+      user = buildStudent({
+        email,
+        name: (cloud && cloud.name) || '',
+        college: (cloud && cloud.college) || '',
+        password,
+        supabaseId: cloud && cloud.id,
+        authProvider: 'supabase'
+      });
+      db.users[user.id] = user;
+      writeDb(db);
+    } else {
+      let changed = false;
+      if (cloud && cloud.ok && cloud.id && user.supabaseId !== cloud.id) {
+        user.supabaseId = cloud.id;
+        changed = true;
+      }
+      if (!user.supabaseId && supabase.isConfigured()) {
+        await linkLocalAccountToSupabase(db, user, password);
+        changed = true;
+      }
+      if (changed) {
+        db.users[user.id] = user;
+        writeDb(db);
+      }
     }
 
     const token = signToken({ uid: user.id, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }, db.secret);
@@ -970,6 +1204,161 @@ async function handleRequest(req, res) {
       },
       interviews: userInterviews
     });
+  }
+
+  // ── Google OAuth (optional). Degrades gracefully when not configured. ──
+  if (urlPath === '/api/auth/google/status' && req.method === 'GET') {
+    return sendJson(res, 200, { success: true, configured: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) });
+  }
+
+  if (urlPath === '/api/auth/supabase/status' && req.method === 'GET') {
+    const health = await supabase.health();
+    return sendJson(res, 200, {
+      success: true,
+      configured: Boolean(health.configured),
+      reachable: Boolean(health.reachable)
+    });
+  }
+
+  if (urlPath === '/api/auth/google/start' && req.method === 'GET') {
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const appBase = publicAppBase(req);
+    const defaultReturn = appBase + '/#home';
+    const returnTo = safeReturnTo(q.get('returnTo'), defaultReturn, appBase);
+
+    function redirectWith(params) {
+      const target = new URL(returnTo);
+      Object.keys(params).forEach(k => target.searchParams.set(k, params[k]));
+      res.statusCode = 302;
+      res.setHeader('Location', target.toString());
+      return res.end();
+    }
+
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+      return redirectWith({ auth: 'google', error: 'not_configured' });
+    }
+
+    const db = readDb();
+    // GOOGLE_OAUTH_REDIRECT is the exact callback URL registered in Google
+    // Cloud Console. It must point at this backend's /api/auth/google/callback.
+    const redirectUri = GOOGLE_OAUTH_REDIRECT || `${requestOrigin(req)}/api/auth/google/callback`;
+    const state = signToken({ kind: 'google', returnTo, redirectUri, exp: Date.now() + 10 * 60 * 1000 }, db.secret);
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid email profile');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('access_type', 'online');
+    authUrl.searchParams.set('prompt', 'select_account');
+    res.statusCode = 302;
+    res.setHeader('Location', authUrl.toString());
+    return res.end();
+  }
+
+  if (urlPath === '/api/auth/google/callback' && req.method === 'GET') {
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const origin = requestOrigin(req);
+    const appBase = publicAppBase(req);
+    const db = readDb();
+    const fallback = appBase + '/#home';
+    const statePayload = verifyToken(q.get('state') || '', db.secret) || {};
+    const returnTo = safeReturnTo(statePayload.returnTo, fallback, appBase);
+
+    function redirectWith(params) {
+      const target = new URL(returnTo);
+      Object.keys(params).forEach(k => target.searchParams.set(k, params[k]));
+      res.statusCode = 302;
+      res.setHeader('Location', target.toString());
+      return res.end();
+    }
+
+    if (q.get('error')) return redirectWith({ auth: 'google', error: q.get('error') });
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return redirectWith({ auth: 'google', error: 'not_configured' });
+    if (!statePayload || statePayload.kind !== 'google') return redirectWith({ auth: 'google', error: 'invalid_state' });
+    const code = q.get('code');
+    if (!code) return redirectWith({ auth: 'google', error: 'missing_code' });
+
+    try {
+      const redirectUri = statePayload.redirectUri || `${origin}/api/auth/google/callback`;
+      const tokenBody = new URLSearchParams({
+        code,
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code'
+      }).toString();
+      const tokenRes = await requestJsonHttps({
+        hostname: 'oauth2.googleapis.com',
+        path: '/token',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(tokenBody)
+        }
+      }, tokenBody);
+      const accessToken = tokenRes.data && tokenRes.data.access_token;
+      if (!accessToken) return redirectWith({ auth: 'google', error: 'token_exchange_failed' });
+
+      const infoRes = await requestJsonHttps({
+        hostname: 'www.googleapis.com',
+        path: '/oauth2/v3/userinfo',
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      const info = infoRes.data || {};
+      const email = String(info.email || '').trim().toLowerCase();
+      if (!email || info.email_verified === false) return redirectWith({ auth: 'google', error: 'email_unavailable' });
+
+      const fresh = readDb();
+      let user = findUserByEmail(fresh, email);
+      if (!user) {
+        let supabaseId = '';
+        if (supabase.isConfigured()) {
+          // Google users still get a cloud record; the password stays random so
+          // only the verified Google identity can use it until a reset.
+          const cloud = await supabase.createUser({
+            email,
+            password: crypto.randomBytes(24).toString('base64url'),
+            name: String(info.name || email.split('@')[0]),
+            college: ''
+          }).catch(() => null);
+          if (cloud && cloud.ok) supabaseId = cloud.id;
+        }
+        user = buildStudent({
+          email,
+          name: String(info.name || email.split('@')[0]),
+          college: '',
+          supabaseId,
+          authProvider: 'google'
+        });
+        user.googleId = String(info.sub || '');
+        fresh.users[user.id] = user;
+        writeDb(fresh);
+      } else {
+        let changed = false;
+        if (!user.googleId && info.sub) {
+          user.googleId = String(info.sub);
+          changed = true;
+        }
+        if (!user.supabaseId && supabase.isConfigured()) {
+          const existingId = await supabase.findUserIdByEmail(email).catch(() => '');
+          if (existingId) {
+            user.supabaseId = existingId;
+            changed = true;
+          }
+        }
+        if (changed) {
+          fresh.users[user.id] = user;
+          writeDb(fresh);
+        }
+      }
+      const token = signToken({ uid: user.id, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }, fresh.secret);
+      setSessionCookie(res, token);
+      return redirectWith({ auth: 'google', ok: '1' });
+    } catch (err) {
+      return redirectWith({ auth: 'google', error: 'server_error' });
+    }
   }
 
   if (urlPath === '/api/auth/forgot-password' && req.method === 'POST') {
@@ -1082,6 +1471,31 @@ async function handleRequest(req, res) {
     delete user.passwordResetExpiresAt;
     db.users[user.id] = user;
     writeDb(db);
+
+    // Keep the Supabase password in step so both stores accept the new value.
+    if (supabase.isConfigured()) {
+      try {
+        let cloudId = user.supabaseId || await supabase.findUserIdByEmail(user.email);
+        if (cloudId) {
+          await supabase.updatePassword(cloudId, password);
+        } else {
+          const created = await supabase.createUser({
+            email: user.email,
+            password,
+            name: user.name,
+            college: user.college
+          });
+          if (created.ok) cloudId = created.id;
+        }
+        if (cloudId && user.supabaseId !== cloudId) {
+          user.supabaseId = cloudId;
+          db.users[user.id] = user;
+          writeDb(db);
+        }
+      } catch (error) {
+        console.error('Supabase password sync failed for', user.email, '-', error.message);
+      }
+    }
 
     const resetSession = signToken({ uid: user.id, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }, db.secret);
     setSessionCookie(res, resetSession);
@@ -1641,6 +2055,11 @@ Rules:
       const body = await readJsonBody(req);
       const { session, greetingText } = interviewAgent.createInterviewSession(user, body || {}, ENV);
       db.interviewSessions[session.id] = session;
+      // Persist the opening question in the normalized collections so Q1 is
+      // available to history/report generation exactly like later questions.
+      if (session.currentQuestion) {
+        interviewModels.recordQuestion(db, session, session.currentQuestion, 1);
+      }
       interviewModels.pruneUserInterviewData(db, user.id, 40);
       writeDb(db);
       return sendJson(res, 201, {
@@ -1699,6 +2118,30 @@ Rules:
         success: true,
         sessionState: interviewAgent.getClientSafeSessionState(session)
       });
+    }
+
+    // Candidate-driven correction for a misrecognized name. Only this interview
+    // session changes; the stored account name is never renamed here.
+    if (action === 'correct-name' && req.method === 'POST') {
+      if (session.status === 'ended') {
+        return sendJson(res, 400, { success: false, error: 'Interview session has already ended.' });
+      }
+      try {
+        const body = await readJsonBody(req, 16 * 1024);
+        const result = interviewAgent.correctCandidateName(session, body || {});
+        db.interviewSessions[session.id] = session;
+        writeDb(db);
+        return sendJson(res, 200, {
+          success: true,
+          ...result,
+          sessionState: interviewAgent.getClientSafeSessionState(session)
+        });
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, {
+          success: false,
+          error: err.message || 'Unable to correct the candidate name.'
+        });
+      }
     }
 
     if (action === 'liveavatar-token' && req.method === 'POST') {
@@ -1948,12 +2391,52 @@ Rules:
       if (!audioBase64) return sendJson(res, 400, { success: false, error: 'No audio data provided.' });
       if (GEMINI_API_KEY) {
         const apiRes = await callGeminiRest('gemini-2.5-flash', {
-          contents: [{ parts: [{ text: 'Transcribe the spoken interview answer into plain English text. Return ONLY the transcription.' }, { inlineData: { mimeType, data: audioBase64 } }] }]
+          contents: [{ parts: [{ text: buildSttInstruction(user, body), inlineData: { mimeType, data: audioBase64 } }] }]
         });
         const transcript = (apiRes && apiRes.candidates && apiRes.candidates[0] && apiRes.candidates[0].content && apiRes.candidates[0].content.parts && apiRes.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()) || '';
         return sendJson(res, 200, { success: true, provider: 'gemini', transcript });
       }
       return sendJson(res, 503, { success: false, code: 'SARVAM_AUDIO_PENDING', error: 'Use browser SpeechRecognition fallback.' });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err.message || 'STT transcription failed.' });
+    }
+  }
+
+  // Compatibility endpoint used by the React AI-interview bundle. It uploads
+  // raw audio (Blob) instead of JSON and expects { transcript } back.
+  if (urlPath === '/api/stt/transcribe' && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to transcribe audio.' });
+    if (!GEMINI_API_KEY) {
+      return sendJson(res, 503, { success: false, code: 'NO_STT_KEY', error: 'Server transcription is not configured; using browser speech recognition.' });
+    }
+    try {
+      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      let audioBase64 = '';
+      let mimeType = 'audio/webm';
+      let hintBody = {};
+      if (contentType === 'application/json') {
+        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        hintBody = body || {};
+        audioBase64 = String(body.audioBase64 || body.audio || '').replace(/^data:[^;]+;base64,/, '').trim();
+        mimeType = String(body.mimeType || 'audio/webm').split(';')[0].trim();
+      } else {
+        const buf = await readRawBody(req, 15 * 1024 * 1024);
+        audioBase64 = buf.toString('base64');
+        if (contentType) mimeType = contentType;
+      }
+      if (!audioBase64) return sendJson(res, 400, { success: false, error: 'No audio data provided.' });
+      const apiRes = await callGeminiRest('gemini-2.5-flash', {
+        contents: [{
+          parts: [
+            { text: buildSttInstruction(user, hintBody), inlineData: { mimeType, data: audioBase64 } }
+          ]
+        }]
+      });
+      const transcript = (apiRes && apiRes.candidates && apiRes.candidates[0] &&
+        apiRes.candidates[0].content && apiRes.candidates[0].content.parts &&
+        apiRes.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()) || '';
+      return sendJson(res, 200, { success: true, provider: 'gemini', transcript });
     } catch (err) {
       return sendJson(res, 500, { success: false, error: err.message || 'STT transcription failed.' });
     }
@@ -1981,8 +2464,7 @@ Rules:
       const geminiPayload = {
         contents: [{
           parts: [
-            { text: 'Transcribe the following spoken interview answer accurately into plain English text. Return ONLY the transcription, with no extra commentary.' },
-            { inlineData: { mimeType, data: audioBase64 } }
+            { text: buildSttInstruction(user, body), inlineData: { mimeType, data: audioBase64 } }
           ]
         }]
       };
@@ -2421,23 +2903,109 @@ ${resumeText.slice(0, 6000)}
     try {
       const body = await readJsonBody(req);
       const db = readDb();
-      const session = body.sessionId && db.interviewSessions && db.interviewSessions[body.sessionId];
-      if (session && session.userId === user.id) {
+      const questionId = qAnsMatch[1];
+      const sessions = Object.values(db.interviewSessions || {}).filter(s => s && s.userId === user.id);
+      let session = null;
+      if (body.sessionId && db.interviewSessions && db.interviewSessions[body.sessionId]) {
+        const requested = db.interviewSessions[body.sessionId];
+        if (requested.userId === user.id) session = requested;
+      }
+      if (!session) {
+        // The React bundle posts answers without a sessionId; attach the answer
+        // to the most recent in-progress session that contains this question.
+        session = sessions
+          .filter(s => s.status === 'IN_PROGRESS')
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+          .find(s => !Array.isArray(s.questions) || !s.questions.length ||
+            s.questions.some(q => q && (q.id === questionId || q.questionId === questionId))) ||
+          sessions.filter(s => s.status === 'IN_PROGRESS')
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] ||
+          null;
+      }
+      const answerText = String(body.answerText || body.transcript || '').trim();
+      let evaluation = null;
+      if (session) {
+        const questionObj = (session.questions || []).find(q => q && (q.id === questionId || q.questionId === questionId)) || {};
+        const questionText = String(body.questionText || questionObj.questionText || questionObj.text || questionObj.question || '');
+        const qKeywords = String(questionText)
+          .toLowerCase()
+          .split(/[^a-z0-9_+#.-]+/)
+          .filter(w => w.length > 3);
+        try {
+          evaluation = interviewAgent.evaluateLocally({ text: questionText, keywords: qKeywords, topic: questionObj.topic }, answerText, '', session);
+        } catch (e) { evaluation = null; }
+
         session.answers = session.answers || [];
-        session.answers.push({
-          questionId: qAnsMatch[1],
-          questionText: String(body.questionText || ''),
-          answerText: String(body.answerText || body.transcript || ''),
-          skipped: Boolean(body.skipped),
+        const existingIdx = session.answers.findIndex(a => a.questionId === questionId);
+        const record = {
+          questionId,
+          questionText,
+          answerText,
+          skipped: Boolean(body.skipped) || !answerText,
           timestamp: new Date().toISOString()
-        });
+        };
+        if (existingIdx >= 0) session.answers[existingIdx] = record;
+        else session.answers.push(record);
         session.updatedAt = new Date().toISOString();
         writeDb(db);
       }
-      return sendJson(res, 200, { success: true });
+      const telemetry = body.telemetry || {};
+      const clamped = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+      const answer = evaluation ? {
+        overallScore: clamped(evaluation.score100 != null ? evaluation.score100 : evaluation.overallScore),
+        technicalScore: clamped((Number(evaluation.technicalCorrectness) || 0) * 10),
+        communicationScore: clamped((Number(evaluation.communicationClarity) || 0) * 10),
+        confidenceScore: clamped((Number(evaluation.practicalApplication) || 0) * 10),
+        answerQuality: evaluation.verdict === 'correct' ? 'Excellent' : (evaluation.verdict === 'partially_correct' ? 'Proficient' : 'Developing'),
+        dominantEmotion: telemetry.emotion || 'Neutral',
+        eyeContactScore: clamped(telemetry.eyeContact),
+        attentionScore: clamped(telemetry.attention),
+        feedback: evaluation.explanation || ''
+      } : null;
+      return sendJson(res, 200, { success: true, answer });
     } catch (err) {
       return sendJson(res, 500, { success: false, error: err.message || 'Failed to save answer.' });
     }
+  }
+
+  // Attempt-status endpoint used by the React bundle. ASPIREX interviews are
+  // unlimited by default, so always report that a new interview can start.
+  if (urlPath === '/api/interview/attempts' && req.method === 'GET') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in.' });
+    return sendJson(res, 200, {
+      success: true,
+      unlimited: true,
+      maxAttempts: null,
+      attemptsUsed: 0,
+      attemptsRemaining: null,
+      canStart: true
+    });
+  }
+
+  // Latest session/report for the signed-in user (used by the report screen).
+  if (urlPath === '/api/interview/session/latest/user' && req.method === 'GET') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in.' });
+    const db = readDb();
+    const sessions = Object.values(db.interviewSessions || {})
+      .filter(s => s && s.userId === user.id)
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const latest = sessions[0] || null;
+    if (!latest) return sendJson(res, 200, { success: true, session: null, analysis: null });
+    const report = latest.report || (db.interviews || []).find(i => i.id === latest.id) || null;
+    return sendJson(res, 200, {
+      success: true,
+      session: {
+        id: latest.id,
+        targetRole: latest.targetRole,
+        status: latest.status,
+        createdAt: latest.createdAt,
+        completedAt: latest.completedAt || null,
+        analysis: report
+      },
+      analysis: report
+    });
   }
 
   const sessCompleteMatch = urlPath.match(/^\/api\/interview\/session\/([^/]+)\/(complete|analysis)$/);
@@ -2460,13 +3028,13 @@ ${resumeText.slice(0, 6000)}
           .split(/[^a-z0-9_+#.-]+/)
           .filter(w => w.length > 3 && !stopWords.has(w));
         const resEval = interviewAgent.evaluateLocally({ text: a.questionText, keywords: qKeywords }, a.answerText, '', session);
-        const score = a.skipped ? 0 : Math.round((resEval.overallScore || 0) * 10);
+        const score = a.skipped ? 0 : Math.round(Number(resEval.score100 != null ? resEval.score100 : (resEval.overallScore || 0) * 10) || 0);
         return {
           questionNumber: idx + 1,
           questionText: a.questionText,
           answerText: a.answerText,
           score,
-          feedback: resEval.feedback || ''
+          feedback: resEval.explanation || resEval.feedback || ''
         };
       });
       const totalQuestions = Math.max(4, (session.questions && session.questions.length) || 0, evaluated.length);
@@ -2495,6 +3063,58 @@ ${resumeText.slice(0, 6000)}
     }
   }
 
+  // Candidate name correction for the React Interview Studio compatibility
+  // sessions (/api/interview/session/*). Only this interview is renamed; the
+  // stored account and resume profile are never modified.
+  const sessCorrectNameMatch = urlPath.match(/^\/api\/interview\/session\/([^/]+)\/correct-name$/);
+  if (sessCorrectNameMatch && req.method === 'POST') {
+    const user = getAuthenticatedUser(req, readDb());
+    if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in.' });
+    const sessId = decodeURIComponent(sessCorrectNameMatch[1]);
+    const db = readDb();
+    const session = db.interviewSessions && db.interviewSessions[sessId];
+    if (!session || session.userId !== user.id) {
+      return sendJson(res, 404, { success: false, error: 'Interview session not found.' });
+    }
+    try {
+      const body = await readJsonBody(req, 16 * 1024);
+      const previousName = String(session.candidateName || '').trim();
+      const result = interviewAgent.correctCandidateName(session, body || {});
+      // Keep the stored report copy (db.interviews) in sync with the correction.
+      const storedReport = (db.interviews || []).find(i => i && i.id === sessId);
+      if (storedReport) {
+        const hint = (body && (body.misrecognized || body.wrongName || body.recognizedAs)) || previousName;
+        interviewAgent.correctCandidateName({
+          candidateName: previousName,
+          transcript: [],
+          evaluations: [],
+          answers: [],
+          questions: [],
+          report: storedReport
+        }, { name: result.candidateName, misrecognized: hint });
+      }
+      db.interviewSessions[session.id] = session;
+      writeDb(db);
+      return sendJson(res, 200, {
+        success: true,
+        candidateName: result.candidateName,
+        previousName: result.previousName,
+        session: {
+          id: session.id,
+          targetRole: session.targetRole,
+          candidateName: session.candidateName,
+          status: session.status,
+          updatedAt: session.updatedAt
+        }
+      });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, {
+        success: false,
+        error: err.message || 'Unable to correct the candidate name.'
+      });
+    }
+  }
+
   // ── 3c. Admin Authentication, Content CRUD, Uploads & Public Content ──
   if (urlPath.startsWith('/uploads/') && req.method === 'GET') {
     const safeName = path.basename(decodeURIComponent(urlPath.slice('/uploads/'.length)));
@@ -2511,6 +3131,8 @@ ${resumeText.slice(0, 6000)}
 
   if (urlPath === '/api/public/content' && req.method === 'GET') {
     const db = readDb();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     return sendJson(res, 200, {
       success: true,
       courses: (db.courses || []).filter(c => c.published),
@@ -2538,7 +3160,7 @@ ${resumeText.slice(0, 6000)}
       adminLoginAttempts.delete(ip);
       const db = readDb();
       const token = signToken({ role: 'admin', username, exp: Date.now() + 24 * 60 * 60 * 1000 }, db.secret);
-      res.setHeader('Set-Cookie', `ax_admin_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+      res.setHeader('Set-Cookie', `ax_admin_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${COOKIE_SECURE}; Max-Age=86400`);
       return sendJson(res, 200, { success: true, admin: { username, role: 'admin' } });
     } catch (err) {
       return sendJson(res, 400, { success: false, error: 'Invalid login request.' });
@@ -2546,7 +3168,7 @@ ${resumeText.slice(0, 6000)}
   }
 
   if (urlPath === '/api/admin/logout' && req.method === 'POST') {
-    res.setHeader('Set-Cookie', 'ax_admin_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+    res.setHeader('Set-Cookie', `ax_admin_session=; Path=/; HttpOnly; SameSite=Lax${COOKIE_SECURE}; Max-Age=0`);
     return sendJson(res, 200, { success: true });
   }
 
@@ -2592,6 +3214,29 @@ ${resumeText.slice(0, 6000)}
       return sendJson(res, 200, { success: true, students });
     }
 
+    if (urlPath === '/api/admin/supabase' && req.method === 'GET') {
+      const health = await supabase.health();
+      const localUsers = Object.values(db.users || {}).filter(u => u.id !== 'guest');
+      let cloudUsers = null;
+      if (health.reachable) {
+        const cloudList = await supabase.listUsers();
+        if (cloudList.ok) cloudUsers = cloudList.users.length;
+      }
+      return sendJson(res, 200, {
+        success: true,
+        supabase: {
+          configured: Boolean(health.configured),
+          reachable: Boolean(health.reachable),
+          projectUrl: supabase.publicUrl(),
+          cloudUsers,
+          localUsers: localUsers.length,
+          linkedUsers: localUsers.filter(u => Boolean(u.supabaseId)).length,
+          pendingUsers: localUsers.filter(u => !u.supabaseId && Boolean(u.passwordHash)).length,
+          checkedAt: new Date().toISOString()
+        }
+      });
+    }
+
     if (urlPath === '/api/admin/uploads' && req.method === 'GET') {
       return sendJson(res, 200, { success: true, uploads: db.uploadHistory || [] });
     }
@@ -2608,7 +3253,10 @@ ${resumeText.slice(0, 6000)}
         const buf = Buffer.from(base64Data, 'base64');
         const safeName = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
         fs.writeFileSync(path.join(UPLOADS_DIR, safeName), buf);
-        const fileUrl = `http://localhost:${PORT}/uploads/${safeName}`;
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const proto = forwardedProto || (req.socket.encrypted ? 'https' : 'http');
+        const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+        const fileUrl = `${proto}://${host}/uploads/${safeName}`;
         db.uploadHistory = db.uploadHistory || [];
         db.uploadHistory.unshift({ id: 'upl_' + crypto.randomUUID(), originalName: origName, fileName: safeName, fileUrl, size: buf.length, uploadedBy: admin.username, createdAt: new Date().toISOString() });
         writeDb(db);
@@ -2680,6 +3328,17 @@ if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`Backend running on http://localhost:${PORT}/`);
   });
+  if (supabase.isConfigured()) {
+    supabase.health().then(result => {
+      if (result.reachable) {
+        console.log(`Supabase connected: ${supabase.publicUrl()}`);
+      } else {
+        console.warn(`Supabase configured but unreachable (${result.message || result.status || 'unknown'}); local login fallback is active.`);
+      }
+    }).catch(() => {});
+  } else {
+    console.log('Supabase not configured; using local account storage only.');
+  }
 }
 
-module.exports = { createAppServer, handleRequest };
+module.exports = { createAppServer, handleRequest, buildSttInstruction };

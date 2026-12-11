@@ -490,12 +490,124 @@ function buildGreetingMessage(session) {
     : (session.topic ? ` focusing on ${session.topic}` : '');
 
   if (personality === 'friendly') {
-    return `Good day ${firstName}! I'm ${interviewerName}, and I'm really glad to meet you for your ${trackLabel}${topicNote}. Feel free to speak naturally—I'm listening. Are you ready to begin?`;
+    return `Good day ${firstName}! I'm ${interviewerName}, and I'm really glad to meet you for your ${trackLabel}${topicNote}. Let's get started.`;
   }
   if (personality === 'strict-corporate') {
-    return `Hello ${firstName}. I am ${interviewerName}, conducting your ${trackLabel}${topicNote} today. Please answer clearly and concisely. Are you ready to begin?`;
+    return `Hello ${firstName}. I am ${interviewerName}, conducting your ${trackLabel}${topicNote} today. Please answer clearly and concisely. We will begin now.`;
   }
-  return `Hi ${firstName}! I'm ${interviewerName}, and I'm glad to meet you for your ${trackLabel}${topicNote}. Take your time, speak naturally, and let me know when you're ready to begin!`;
+  return `Hi ${firstName}! I'm ${interviewerName}, and I'm glad to meet you for your ${trackLabel}${topicNote}. Let's begin.`;
+}
+
+// Builds and attaches question 1 immediately so a session never opens in a
+// "waiting for the candidate to say I am ready" state.
+function attachOpeningQuestion(session) {
+  const firstQ = selectLocalNextQuestion(session, null);
+  session.phase = 'questioning';
+  session.questionNumber = 1;
+  session.currentTopic = firstQ.topic;
+  session.currentDifficulty = firstQ.difficulty || session.currentDifficulty;
+  if (!session.topicsCovered.includes(firstQ.topic)) session.topicsCovered.push(firstQ.topic);
+  session.previousQuestions.push(firstQ.questionText);
+  session.currentQuestion = {
+    id: 'q_' + crypto.randomUUID(),
+    text: firstQ.questionText,
+    questionType: firstQ.questionType || session.interviewType,
+    topic: firstQ.topic,
+    difficulty: session.currentDifficulty,
+    isFollowUp: false,
+    followUpDepth: 0,
+    isCoding: Boolean(firstQ.isCoding),
+    keywords: firstQ.keywords || [],
+    modelAnswer: firstQ.modelAnswer || '',
+    starterCode: firstQ.starterCode || null
+  };
+  session.transcript.push({
+    id: 'turn_' + crypto.randomUUID(),
+    speaker: 'interviewer',
+    type: 'question',
+    text: firstQ.spokenResponse,
+    timestamp: new Date().toISOString()
+  });
+  return firstQ;
+}
+
+function sanitizeCandidateName(raw) {
+  return String(raw || '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Candidate-driven correction for a misrecognized name. This updates only the
+// interview session; it never renames the stored account.
+function correctCandidateName(session, body) {
+  const name = sanitizeCandidateName(body && (body.name || body.correctName));
+  if (name.length < 2 ||
+      !/[A-Za-z\u00C0-\u024F\u0900-\u097F]/.test(name) ||
+      /[<>]/.test(name)) {
+    const err = new Error('Please enter a valid name using letters.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const previousName = String(session.candidateName || '').trim();
+  const misrecognized = sanitizeCandidateName(body && (body.misrecognized || body.wrongName || body.recognizedAs));
+  const oldTokens = [];
+  if (misrecognized && misrecognized.toLowerCase() !== name.toLowerCase()) oldTokens.push(misrecognized);
+  if (previousName && previousName.toLowerCase() !== name.toLowerCase()) oldTokens.push(previousName);
+
+  function replaceNames(text) {
+    let out = String(text == null ? '' : text);
+    for (const token of oldTokens) {
+      if (!token) continue;
+      out = out.replace(new RegExp(escapeRegExp(token), 'gi'), name);
+    }
+    return out;
+  }
+
+  session.candidateName = name;
+  (session.transcript || []).forEach(turn => {
+    if (turn && typeof turn.text === 'string') turn.text = replaceNames(turn.text);
+  });
+  (session.evaluations || []).forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    ['candidateAnswer', 'suggestedImprovedAnswer', 'explanation', 'questionText'].forEach(key => {
+      if (typeof item[key] === 'string') item[key] = replaceNames(item[key]);
+    });
+  });
+  // React Interview Studio stores flat answer/question collections instead of a
+  // transcript; scrub those too so a correction is reflected everywhere.
+  (session.answers || []).forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    ['questionText', 'answerText', 'feedback'].forEach(key => {
+      if (typeof item[key] === 'string') item[key] = replaceNames(item[key]);
+    });
+  });
+  (session.questions || []).forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    ['questionText', 'text', 'question', 'category', 'companionNote'].forEach(key => {
+      if (typeof item[key] === 'string') item[key] = replaceNames(item[key]);
+    });
+  });
+  if (session.report && typeof session.report === 'object') {
+    const scrub = value => {
+      if (typeof value === 'string') return replaceNames(value);
+      if (Array.isArray(value)) return value.map(scrub);
+      if (value && typeof value === 'object') {
+        Object.keys(value).forEach(k => { value[k] = scrub(value[k]); });
+      }
+      return value;
+    };
+    scrub(session.report);
+  }
+  session.updatedAt = new Date().toISOString();
+
+  return { candidateName: name, previousName };
 }
 
 function buildRealtimeSystemInstructions(session) {
@@ -514,7 +626,7 @@ COMMUNICATION STYLE:
 ${personalityRule}
 
 STRICT INTERVIEW RULES (NON-NEGOTIABLE):
-1. Conduct the interview naturally via voice: start with a brief greeting asking if the candidate is ready, wait for confirmation, then ask one focused question at a time.
+1. Conduct the interview naturally via voice: open with a brief greeting and immediately ask the first focused question. Never wait for the candidate to confirm they are ready.
 2. Stay strictly within the selected interview type (${session.interviewType}) and subject (${session.technology || 'General'}). Never ask unrelated or repeated questions.
 3. Adapt dynamically to the candidate's answer: probe deeper concepts, ask practical or scenario-based follow-ups, and raise or lower difficulty based on response quality.
 4. STRICT NO-HINTS POLICY:
@@ -623,7 +735,11 @@ function createInterviewSession(user, body, env) {
     timestamp: new Date().toISOString()
   });
 
-  return { session, greetingText };
+  // Ask question 1 immediately. The greeting is only a short intro and never
+  // blocks the first question or waits for an "I am ready" confirmation.
+  const firstQ = attachOpeningQuestion(session);
+
+  return { session, greetingText: `${greetingText} ${firstQ.spokenResponse}` };
 }
 
 function getClientSafeSessionState(session) {
@@ -632,6 +748,7 @@ function getClientSafeSessionState(session) {
     id: session.id,
     status: session.status,
     phase: session.phase,
+    candidateName: session.candidateName || '',
     interviewType: session.interviewType || models.normalizeInterviewType(null, session.track),
     track: session.track,
     role: session.role,
@@ -1186,122 +1303,14 @@ async function processCandidateTurn(session, payload, callGeminiJson, env, db) {
 
   const hasGemini = Boolean(String(env.GEMINI_API_KEY || '').trim());
 
-  // 3. Greeting -> Question 1 Transition
+  // 3. Legacy sessions created before the immediate-start change may still be
+  // in the greeting phase. Ask question 1 on the very next turn instead of
+  // waiting for a readiness confirmation.
   if (session.phase === 'greeting') {
-    if (isClarificationRequest(answerText, codeText)) {
-      const clarifyGreeting = `This is a ${session.difficulty}-level ${session.track} (${session.interviewType}) for ${session.role}${session.technology ? ` focusing on ${session.technology}` : ''}. I will ask one question at a time and follow up on your answers. Whenever you're ready for the first question, just say "I am ready".`;
-      session.transcript.push({
-        id: 'turn_' + crypto.randomUUID(),
-        speaker: 'interviewer',
-        type: 'clarify',
-        text: clarifyGreeting,
-        timestamp: new Date().toISOString()
-      });
-      return {
-        action: 'clarify',
-        spokenText: clarifyGreeting,
-        sessionState: getClientSafeSessionState(session)
-      };
-    }
-
-    if (!isReadyConfirmation(answerText)) {
-      const nudge = 'Take your time. Just say "I am ready" whenever you want me to ask the first question.';
-      session.transcript.push({
-        id: 'turn_' + crypto.randomUUID(),
-        speaker: 'interviewer',
-        type: 'greeting-nudge',
-        text: nudge,
-        timestamp: new Date().toISOString()
-      });
-      return {
-        action: 'wait_ready',
-        spokenText: nudge,
-        sessionState: getClientSafeSessionState(session)
-      };
-    }
-
-    session.phase = 'questioning';
-    let firstQ = selectLocalNextQuestion(session, null);
-
-    if (hasGemini && !session.seededQuestions.length) {
-      try {
-        const prompt = `You are ${session.avatar.interviewerName}, a ${session.avatar.interviewerPersonality} interviewer on ASPIREX.
-Interview Type: ${session.interviewType} (${session.track})
-Role: ${session.role}
-Technology: ${session.technology || session.language || 'General'}
-Topic: ${session.currentTopic}
-Difficulty: ${session.currentDifficulty}
-Experience: ${session.experience}
-${session.company ? `Company Style: ${session.company}` : ''}
-${session.resumeSummary ? `Resume Context: ${session.resumeSummary}` : ''}
-
-The candidate just confirmed they are ready to begin.
-Generate the FIRST focused interview question tailored to ${session.interviewType} for ${session.role} (${session.experience}).
-Style: ${PERSONALITY_PROMPTS[session.avatar.interviewerPersonality]}
-NEVER include hints or answers in the spoken prompt.
-
-Return strictly valid JSON:
-{
-  "topic": "<topic name>",
-  "difficulty": "${session.currentDifficulty}",
-  "isCoding": ${session.interviewType === 'Coding'},
-  "questionText": "<clear standalone question>",
-  "spokenResponse": "<brief natural transition + the question (2-3 sentences total)>",
-  "keywords": ["<kw1>", "<kw2>", "<kw3>", "<kw4>"],
-  "modelAnswer": "<concise 3-4 sentence ideal answer for post-interview report only>"
-}`;
-        const { parsed } = await callGeminiJson(prompt, 0.4, 900);
-        if (parsed && parsed.questionText) {
-          firstQ = {
-            isFollowUp: false,
-            action: 'ask_first',
-            questionType: session.interviewType,
-            topic: parsed.topic || session.currentTopic,
-            difficulty: ['Easy', 'Medium', 'Hard'].includes(parsed.difficulty) ? parsed.difficulty : session.currentDifficulty,
-            questionText: String(parsed.questionText),
-            spokenResponse: String(parsed.spokenResponse || parsed.questionText),
-            keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [],
-            modelAnswer: String(parsed.modelAnswer || ''),
-            isCoding: Boolean(parsed.isCoding || session.interviewType === 'Coding'),
-            starterCode: firstQ.starterCode || null
-          };
-        }
-      } catch (e) {
-        // Fallback cleanly to local selection
-      }
-    }
-
-    session.questionNumber = 1;
-    session.currentTopic = firstQ.topic;
-    session.currentDifficulty = firstQ.difficulty || session.currentDifficulty;
-    if (!session.topicsCovered.includes(firstQ.topic)) session.topicsCovered.push(firstQ.topic);
-    session.previousQuestions.push(firstQ.questionText);
-    session.currentQuestion = {
-      id: 'q_' + crypto.randomUUID(),
-      text: firstQ.questionText,
-      questionType: firstQ.questionType || session.interviewType,
-      topic: firstQ.topic,
-      difficulty: session.currentDifficulty,
-      isFollowUp: false,
-      followUpDepth: 0,
-      isCoding: Boolean(firstQ.isCoding),
-      keywords: firstQ.keywords || [],
-      modelAnswer: firstQ.modelAnswer || '',
-      starterCode: firstQ.starterCode || null
-    };
-
+    const firstQ = attachOpeningQuestion(session);
     if (db) {
       models.recordQuestion(db, session, session.currentQuestion, session.questionNumber);
     }
-
-    session.transcript.push({
-      id: 'turn_' + crypto.randomUUID(),
-      speaker: 'interviewer',
-      type: 'question',
-      text: firstQ.spokenResponse,
-      timestamp: new Date().toISOString()
-    });
-
     return {
       action: 'question',
       spokenText: firstQ.spokenResponse,
@@ -1382,6 +1391,7 @@ Interview Context:
 ${answerText.slice(0, 3500)}
 """
 ${codeText ? `- Candidate Code:\n"""\n${codeText.slice(0, 3500)}\n"""` : ''}
+- NAME INTEGRITY: Never invent, infer, correct, or add a candidate name, initial, title, or surname. Only use names that literally appear in the answer; otherwise refer to the candidate as "the candidate".
 - Previous Questions Already Asked (NEVER repeat): ${JSON.stringify(session.previousQuestions.slice(-10))}
 - Topics Already Covered: ${JSON.stringify(session.topicsCovered)}
 - Pending Topics: ${JSON.stringify(session.pendingTopics)}
@@ -2266,6 +2276,8 @@ module.exports = {
   getProviderConfig,
   createInterviewSession,
   getClientSafeSessionState,
+  correctCandidateName,
+  evaluateLocally,
   createOpenAIRealtimeSession,
   processCandidateTurn,
   syncRealtimeTurn,

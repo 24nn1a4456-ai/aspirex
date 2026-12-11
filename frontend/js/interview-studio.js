@@ -7,6 +7,7 @@
     interviewer: null,
     aiStatus: null,
     track: null,
+    openingText: "",
     voiceEngine: null,
     liveAvatarSession: null,
     liveAvatarProviderSessionId: null,
@@ -557,7 +558,7 @@
         }
         if (qDiffPill) qDiffPill.textContent = sess.currentQuestion.difficulty || sess.currentDifficulty || "Medium";
       } else {
-        qCardText.textContent = "Say \"I am ready\" (or click Confirm Ready) when you're ready for the first question.";
+        qCardText.textContent = "Preparing your first interview question...";
         if (qCardTag) qCardTag.textContent = "Interviewer Introduction";
         if (qDiffPill) qDiffPill.textContent = sess.difficulty || "Medium";
       }
@@ -565,7 +566,7 @@
 
     var readyBtn = $("btn-confirm-ready");
     if (readyBtn) {
-      readyBtn.style.display = sess.phase === "greeting" ? "inline-flex" : "none";
+      readyBtn.style.display = "none";
     }
 
     // Show/hide coding editor dynamically for Coding or Mixed interviews
@@ -1196,6 +1197,43 @@
       });
   }
 
+  function correctCandidateNameFlow() {
+    if (!studioState.session || studioState.isEnded) return;
+    var current = String((studioState.session && studioState.session.candidateName) || "");
+    var corrected = window.prompt(
+      "Correct the spelling of your name for this interview. This does not change your account name.",
+      current
+    );
+    if (corrected == null) return;
+    corrected = String(corrected).trim();
+    if (corrected.length < 2) {
+      notify("Please enter your name using at least two letters.");
+      return;
+    }
+    var wrong = window.prompt(
+      "Optional: type the incorrect spelling exactly as it appeared in the transcript so it can be replaced. Leave blank to skip.",
+      ""
+    );
+    fetch("/api/interview/sessions/" + encodeURIComponent(studioState.session.id) + "/correct-name", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: corrected, misrecognized: wrong == null ? "" : String(wrong).trim() })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.success) {
+          notify((res.data && res.data.error) || "Could not save the corrected name.");
+          return;
+        }
+        studioState.session = res.data.sessionState;
+        renderTranscriptFeed();
+        notify("Name corrected for this interview.");
+      })
+      .catch(function () {
+        notify("Network error saving the corrected name. Please retry.");
+      });
+  }
+
   function handleRepeatQuestion() {
     if (!studioState.session || !studioState.isStarted || studioState.isEnded || studioState.isPaused) return;
     if (studioState.liveAvatarSession) {
@@ -1221,7 +1259,7 @@
       .catch(function () {
         var fallback = studioState.session.currentQuestion
           ? ("Here is the question again: " + studioState.session.currentQuestion.text)
-          : "Are you ready to begin the interview?";
+          : "The interview is ready to continue. Please answer the current question.";
         speakInterviewerLine(fallback);
       });
   }
@@ -1313,13 +1351,16 @@
     startWaveformLoop();
     updateDeviceStatusLabels();
 
-    var greeting = (studioState.session.transcript[0] && studioState.session.transcript[0].text) ||
-      "Welcome! Are you ready to begin?";
-
-    var readyQuickBtn = $("btn-confirm-ready");
-    if (readyQuickBtn && studioState.session.phase === "greeting") {
-      readyQuickBtn.style.display = "inline-flex";
+    var greeting = studioState.openingText;
+    if (!greeting) {
+      var openingTurns = studioState.session.transcript || [];
+      var greetingTurn = openingTurns.find(function (t) { return t.type === "greeting"; }) || openingTurns[0];
+      var questionTurn = openingTurns.find(function (t) { return t.type === "question"; });
+      greeting = [greetingTurn && greetingTurn.text, questionTurn && questionTurn.text]
+        .filter(Boolean)
+        .join(" ");
     }
+    if (!greeting) greeting = "Welcome! Let's begin your interview.";
 
     if (tryLiveAvatar && studioState.aiStatus && studioState.aiStatus.liveAvatarConfigured) {
       updateStudioStatus("Connecting LiveAvatar...", "thinking");
@@ -1529,7 +1570,6 @@
               '</div>' +
               '<div class="q-text" id="studio-current-question">Grant device access above to begin your live AI interview.</div>' +
               '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
-                '<button type="button" class="btn lb" id="btn-confirm-ready" style="display:none;padding:6px 14px;font-size:0.82rem">✓ I am Ready to Begin</button>' +
                 '<button type="button" class="btn g" id="btn-interrupt-ai" style="display:none;padding:6px 14px;font-size:0.82rem">✋ Interrupt &amp; Speak</button>' +
               '</div>' +
             '</div>' +
@@ -1553,6 +1593,7 @@
 
             '<div class="studio-transcript-card">' +
               '<div class="studio-transcript-head">' +
+                '<button type="button" class="icon-btn" id="btn-correct-name" title="Fix a name that was recognized incorrectly" style="font-size:0.74rem;padding:4px 10px">Correct name</button>' +
                 '<b>💬 Live Conversation Transcript</b>' +
                 '<span class="interim-caption" id="studio-interim-caption"></span>' +
               '</div>' +
@@ -2030,6 +2071,7 @@
     opts = opts || {};
 
     studioState.session = opts.session;
+    studioState.openingText = String(opts.openingText || "");
     studioState.config = opts.config;
     var sessionAvatar = opts.session && opts.session.avatar ? opts.session.avatar : {};
     studioState.interviewer = Object.assign({}, opts.interviewer || {}, {
@@ -2089,11 +2131,8 @@
     if ($("btn-perm-mic-only")) $("btn-perm-mic-only").onclick = function () { requestMediaAndStart("mic-only"); };
     if ($("btn-perm-text-only")) $("btn-perm-text-only").onclick = function () { requestMediaAndStart("text-only"); };
 
-    if ($("btn-confirm-ready")) {
-      $("btn-confirm-ready").onclick = function () {
-        this.style.display = "none";
-        submitTurn("I am ready to begin.");
-      };
+    if ($("btn-correct-name")) {
+      $("btn-correct-name").onclick = correctCandidateNameFlow;
     }
     if ($("btn-interrupt-ai")) {
       $("btn-interrupt-ai").onclick = function () {

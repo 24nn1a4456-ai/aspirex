@@ -186,18 +186,27 @@
   }
 
   function fetchAuthAndAiStatus() {
+    var authSettled = false;
+    function settleAuth(data) {
+      applyAuthSession(data);
+      authSettled = true;
+      authReady = true;
+      show(); // Single entry point: render correct tab now that auth is known
+    }
     var pAuth = fetch("/api/auth/me")
       .then(function (r) { return r.json(); })
-      .then(function (d) {
-        applyAuthSession(d);
-      })
+      .then(settleAuth)
       .catch(function () {
-        applyAuthSession(null);
-      })
-      .finally(function () {
-        authReady = true;
-        show(); // Single entry point: render correct tab now that auth is known
+        settleAuth(null);
       });
+    // Safety net: a stalled auth request must never leave the welcome dialog
+    // stuck on an empty "checking" state. After 10s, render as a guest.
+    var authTimeout = new Promise(function (resolve) {
+      setTimeout(function () {
+        if (!authSettled) settleAuth(null);
+        resolve();
+      }, 10000);
+    });
 
     var pAi = fetch("/api/ai/status")
       .then(function (r) { return r.json(); })
@@ -219,7 +228,7 @@
         aiBackendStatus.checked = true;
       });
 
-    return Promise.all([pAuth, pAi]);
+    return Promise.all([pAuth, pAi, authTimeout]);
   }
 
   function verifyAuthSession() {
@@ -256,7 +265,7 @@
       b.onclick = function () { location.hash = "dashboard"; };
     } else {
       b.textContent = "Login";
-      b.onclick = function () { location.hash = "home"; };
+      b.onclick = function () { showAuthGate({ force: true, mode: "login" }); };
     }
   }
 
@@ -308,51 +317,67 @@
   }
 
   // ── Protected Routes (require login) ─────
+  // Public catalog pages stay browsable; only account & interview areas need
+  // a signed-in student. Backend APIs still enforce authentication.
   var PROTECTED_TABS = {
-    "home": true,
-    "courses": true,
-    "course-detail": true,
-    "roadmaps": true,
-    "roadmap-detail": true,
-    "notes": true,
-    "recordings": true,
-    "practice": true,
-    "mocktests": true,
+    "home": false,
+    "courses": false,
+    "course-detail": false,
+    "roadmaps": false,
+    "roadmap-detail": false,
+    "notes": false,
+    "recordings": false,
+    "practice": false,
+    "mocktests": false,
     "mockinterview": true,
     "dashboard": true
   };
 
   // ── Dedicated Authentication Page ────────
-  function showAuthGate() {
-    document.body.classList.remove("auth-required");
-    return;
+  function showAuthGate(options) {
+    options = options || {};
     var overlay = $("auth-gate-overlay");
     var cardSlot = $("auth-gate-card-slot");
     if (!overlay || !cardSlot) return;
 
-    var resetToken = new URLSearchParams(location.search).get("reset");
-    if (resetToken) document.body.classList.add("auth-required");
+    var params = new URLSearchParams(location.search);
+    var resetToken = params.get("reset");
+    var googleError = params.get("auth") === "google" ? params.get("error") : "";
+    var mode = options.mode || (resetToken ? "reset" : "login");
+
+    document.body.classList.add("auth-required");
     var titleEl = $("auth-gate-title");
     var subEl = $("auth-gate-subtitle");
-    if (titleEl) titleEl.textContent = resetToken ? "Choose a new password" : "Welcome to ASPIREX";
+    if (titleEl) titleEl.textContent = resetToken ? "Choose a new password" : "Welcome to ASPIREXA";
     if (subEl) {
       subEl.textContent = resetToken
         ? "Set a new password to securely access your student account."
-        : "Sign in or create your free student account to continue.";
+        : "Sign in to continue to your student account.";
     }
     overlay.style.display = "";
     overlay.classList.remove("hidden");
     overlay.setAttribute("aria-hidden", "false");
-    renderAuthCard(cardSlot, {
-      isPage: true,
-      initialMode: resetToken ? "reset" : "login",
-      resetToken: resetToken,
-      onSuccess: function () {
-        overlay.classList.add("hidden");
-        history.replaceState(null, "", location.pathname + "#home");
-        show();
-      }
-    });
+    // Never leave the welcome dialog empty: seed it with a loading state and
+    // fall back to a recoverable message if the auth card cannot be drawn.
+    cardSlot.innerHTML = '<p class="auth-checking" role="status">Checking your student session...</p>';
+    try {
+      renderAuthCard(cardSlot, {
+        isPage: true,
+        initialMode: mode,
+        resetToken: resetToken,
+        googleError: googleError,
+        onSuccess: function () {
+          overlay.classList.add("hidden");
+          overlay.setAttribute("aria-hidden", "true");
+          document.body.classList.remove("auth-required");
+          try { history.replaceState(null, "", location.pathname + "#home"); } catch (e) {}
+          show();
+        }
+      });
+    } catch (err) {
+      cardSlot.innerHTML = '<p class="auth-feedback error" role="alert">The sign-in form could not be loaded. ' +
+        '<a href="" onclick="location.reload();return false;">Reload the page</a> to try again.</p>';
+    }
   }
 
   // ── Single-Page Application Router ────────
@@ -399,17 +424,34 @@
       return;
     }
 
-    // ── Route Guard: auth gate disabled on client; backend APIs enforce 401 ──
+    // ── Route Guard: only account & interview areas require a session ──
+    var overlay = $("auth-gate-overlay");
     if (PROTECTED_TABS[cur] && !S.user && authReady) {
-      showAuthGate();
+      showAuthGate({ mode: "login" });
+      scrollTo(0, 0);
+      return;
     }
 
-    // Hide auth gate overlay when viewing public tab or authenticated
-    var overlay = $("auth-gate-overlay");
+    // Hide auth gate overlay on public pages / when authenticated
     if (overlay) {
       overlay.style.display = "";
       overlay.classList.add("hidden");
       overlay.setAttribute("aria-hidden", "true");
+    }
+    document.body.classList.remove("auth-required");
+
+    // Handle the redirect back from Google sign-in.
+    var gateParams = new URLSearchParams(location.search);
+    if (gateParams.get("auth") === "google") {
+      var gErr = gateParams.get("error");
+      if (S.user) {
+        toast("Signed in with Google. Welcome, " + S.user.name.split(" ")[0] + "!");
+        try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+      } else if (gErr) {
+        showAuthGate({ mode: "login" });
+        try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+        return;
+      }
     }
 
     // Toggle active section
@@ -2587,7 +2629,6 @@
 
     function draw() {
       var isLogin = mode === "login";
-      var isRegister = mode === "register";
       var isForgot = mode === "forgot";
       var isReset = mode === "reset";
       var formFields = "";
@@ -2602,39 +2643,76 @@
         actionLabel = "Save new password";
       } else {
         formFields =
-          (isRegister ? '<label>Full name<input id="auth-name" type="text" autocomplete="name" required></label>' : '') +
           '<label>Email address<input id="auth-email" type="email" autocomplete="email" required></label>' +
-          passwordField("auth-pass", "Password", isRegister ? "new-password" : "current-password") +
-          (isRegister ? '<label>College / University <span>(optional)</span><input id="auth-college" type="text" autocomplete="organization"></label>' : '');
-        actionLabel = isLogin ? "Student Login" : "Create Account";
+          passwordField("auth-pass", "Password", "current-password");
+        actionLabel = "Sign In";
       }
+
+      var googleBlock = isLogin
+        ? '<button type="button" class="auth-google-btn" id="auth-google-btn">' +
+            '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">' +
+            '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+            '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+            '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+            '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>' +
+            '</svg><span>Continue with Google</span>' +
+          '</button>' +
+          '<div class="auth-divider"><span>or continue with email</span></div>'
+        : '';
 
       container.innerHTML =
         '<div class="' + (options.isPage ? 'auth-card' : 'card auth-card') + '">' +
-        (isLogin || isRegister
-          ? '<div class="auth-tabs">' +
-          '<button type="button" id="auth-tab-login" class="' + (isLogin ? "on" : "") + '">Student Login</button>' +
-          '<button type="button" id="auth-tab-reg" class="' + (isRegister ? "on" : "") + '">Create Account</button>' +
-          '</div>'
-          : '') +
         (isForgot
           ? '<h3>Forgot your password?</h3><p class="auth-description">Enter your account email and we’ll send a secure reset link if it matches an account.</p>'
           : isReset
             ? '<h3>Set a new password</h3><p class="auth-description">Choose a new password with at least 6 characters.</p>'
             : '') +
+        (isLogin ? '<div id="auth-google-slot" hidden></div>' : '') +
         '<form class="auth-form" id="auth-form" novalidate>' +
         formFields +
         (isLogin ? '<button class="auth-secondary auth-forgot" type="button" id="auth-forgot">Forgot password?</button>' : '') +
         '<p id="auth-feedback" class="auth-feedback" role="status" aria-live="polite"></p>' +
         '<button class="btn" id="auth-submit-btn" type="submit">' + actionLabel + '</button>' +
-        (isForgot || isReset ? '<button class="auth-secondary auth-back-link" type="button" id="auth-back">Back to Student Login</button>' : '') +
+        (isForgot || isReset ? '<button class="auth-secondary auth-back-link" type="button" id="auth-back">Back to Sign In</button>' : '') +
         '</form>' +
         '</div>';
 
-      var loginTab = $("auth-tab-login");
-      var registerTab = $("auth-tab-reg");
-      if (loginTab) loginTab.onclick = function () { mode = "login"; draw(); };
-      if (registerTab) registerTab.onclick = function () { mode = "register"; draw(); };
+      // Only show "Continue with Google" when the backend has a real OAuth
+      // client configured. Otherwise the login card stays clean and no
+      // "not configured" error is shown to students.
+      if (isLogin) {
+        var apiRoot = (window.ASPIREX_API_BASE ||
+          (location.port === "3000" ? "" : location.protocol + "//" + location.hostname + ":3000")).replace(/\/$/, "");
+        var googleSlot = $("auth-google-slot");
+        if (googleSlot) {
+          fetch(apiRoot + "/api/auth/google/status", { credentials: "include" })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+              var configured = !!(data && data.configured);
+              if (configured) {
+                googleSlot.innerHTML = googleBlock;
+                googleSlot.removeAttribute("hidden");
+                var googleButton = $("auth-google-btn");
+                if (googleButton) {
+                  googleButton.onclick = function () {
+                    googleButton.disabled = true;
+                    googleButton.classList.add("is-loading");
+                    window.location.href = apiRoot + "/api/auth/google/start?returnTo=" +
+                      encodeURIComponent(location.origin + location.pathname + "#home");
+                  };
+                }
+              }
+              if (options.googleError && (configured || options.googleError !== "not_configured")) {
+                var googleNote = $("auth-feedback");
+                if (googleNote) {
+                  googleNote.textContent = "Google sign-in could not be completed. Please try again or use your email and password.";
+                  googleNote.className = "auth-feedback error";
+                }
+              }
+            })
+            .catch(function () { /* keep email/password working if status fails */ });
+        }
+      }
 
       var forgotButton = $("auth-forgot");
       if (forgotButton) forgotButton.onclick = function () { mode = "forgot"; draw(); };
@@ -2692,23 +2770,12 @@
             showFeedback("Please enter a valid email address.", "error");
             return;
           }
-          if (!payload.password || (isRegister && payload.password.length < 6)) {
-            showFeedback(isRegister ? "Password must be at least 6 characters." : "Please enter your password.", "error");
+          if (!payload.password) {
+            showFeedback("Please enter your password.", "error");
             return;
           }
-          if (isRegister) {
-            payload.name = ($("auth-name").value || "").trim();
-            payload.college = ($("auth-college").value || "").trim();
-            if (payload.name.length < 2) {
-              showFeedback("Please enter your full name (at least 2 characters).", "error");
-              return;
-            }
-            endpoint = "/api/auth/register";
-            pendingLabel = "Creating account...";
-          } else {
-            endpoint = "/api/auth/login";
-            pendingLabel = "Signing in...";
-          }
+          endpoint = "/api/auth/login";
+          pendingLabel = "Signing in...";
         }
 
         if (isForgot && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
@@ -3693,7 +3760,11 @@
       });
   }
 
+  var startingConversationalSession = false;
+
   function createConversationalSessionAndEnter(extraPayload) {
+    if (startingConversationalSession) return;
+    startingConversationalSession = true;
     var btn = $("btn-launch-room");
     var box = $("cfg-status-box");
     var track = DATA.INTERVIEWS[activeTrackKey] || {};
@@ -3739,6 +3810,7 @@
     })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
       .then(function (res) {
+        startingConversationalSession = false;
         if (btn) {
           btn.disabled = false;
           btn.textContent = "Enter Conversational AI Studio 🎙️";
@@ -3753,6 +3825,7 @@
         enterConversationalInterviewRoom(res.data.greetingText);
       })
       .catch(function () {
+        startingConversationalSession = false;
         if (btn) {
           btn.disabled = false;
           btn.textContent = "Enter Conversational AI Studio 🎙️";
@@ -3768,7 +3841,7 @@
     liveSession = null;
   }
 
-  function enterConversationalInterviewRoom() {
+  function enterConversationalInterviewRoom(openingText) {
     if (!liveSession || !window.AspirexInterviewStudio) {
       toast("Interview studio failed to load. Please refresh and try again.");
       return;
@@ -3776,6 +3849,7 @@
     var track = DATA.INTERVIEWS[activeTrackKey] || {};
     window.AspirexInterviewStudio.enterRoom({
       session: liveSession,
+      openingText: openingText || "",
       config: activeTrackConfig,
       interviewer: interviewerSettings,
       aiStatus: aiBackendStatus,
@@ -4121,41 +4195,170 @@
   });
 })();
 
-// Sync published Admin content into student DATA
+// Sync published Admin content into student DATA (add / update / remove).
 (function () {
-  fetch("/api/public/content")
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (!res || !res.success || typeof window.DATA !== "object") return;
-      if (Array.isArray(res.courses) && res.courses.length && Array.isArray(window.DATA.courses)) {
-        res.courses.forEach(function (c) {
-          if (!window.DATA.courses.some(function (x) { return x.id === c.id; })) {
-            window.DATA.courses.unshift({ id: c.id, title: c.title, cat: c.category || "General", desc: c.description || "", url: c.url || "#" });
-          }
-        });
-      }
-      if (Array.isArray(res.roadmaps) && res.roadmaps.length && Array.isArray(window.DATA.roadmaps)) {
-        res.roadmaps.forEach(function (rm) {
-          if (!window.DATA.roadmaps.some(function (x) { return x.id === rm.id; })) {
-            window.DATA.roadmaps.unshift({ id: rm.id, title: rm.title, cat: rm.category || "General", desc: rm.description || "", stages: rm.stages || [] });
-          }
-        });
-      }
-      if (Array.isArray(res.recordings) && res.recordings.length && Array.isArray(window.DATA.recordings)) {
-        res.recordings.forEach(function (rec) {
-          if (!window.DATA.recordings.some(function (x) { return x.id === rec.id; })) {
-            window.DATA.recordings.unshift({ id: rec.id, title: rec.title, cat: rec.category || "General", desc: rec.description || "", url: rec.url || "#" });
-          }
-        });
-      }
-      if (Array.isArray(res.notes) && res.notes.length && Array.isArray(window.DATA.notes)) {
-        res.notes.forEach(function (n) {
-          if (!window.DATA.notes.some(function (x) { return x.id === n.id; })) {
-            window.DATA.notes.unshift({ id: n.id, title: n.title, subject: n.category || "General", url: n.url || "#" });
-          }
-        });
-      }
-      window.dispatchEvent(new Event("hashchange"));
-    })
-    .catch(function () {});
+  "use strict";
+
+  function apiUrl(path) {
+    var base = (window.ASPIREX_API_BASE || "").replace(/\/$/, "");
+    return base ? base + path : path;
+  }
+
+  function isAdminItem(item) { return !!(item && item.adminManaged === true); }
+
+  function toDate(value) {
+    var d = value ? new Date(value) : null;
+    if (!d || isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function mapCourse(c) {
+    var skills = Array.isArray(c.skills) ? c.skills : [];
+    return {
+      id: c.id,
+      title: c.title || "Untitled course",
+      icon: c.icon || "📘",
+      category: c.category || "General",
+      duration: c.duration || "Self-paced",
+      level: c.level || "Beginner",
+      rating: c.rating || "",
+      tech: skills,
+      skills: skills.slice(),
+      shortDesc: c.description || c.shortDesc || "",
+      fullDesc: c.description || c.fullDesc || "",
+      learnOutcomes: Array.isArray(c.learnOutcomes) ? c.learnOutcomes : [],
+      prerequisites: Array.isArray(c.prerequisites) ? c.prerequisites : [],
+      curriculum: Array.isArray(c.curriculum) ? c.curriculum : [],
+      url: c.url || "",
+      adminManaged: true
+    };
+  }
+
+  function mapRoadmap(rm) {
+    var stages = Array.isArray(rm.stages) ? rm.stages : [];
+    return {
+      role: rm.title || rm.role || "Roadmap",
+      icon: rm.icon || "🗺️",
+      level: rm.level || "Beginner to Advanced",
+      duration: rm.duration || "",
+      desc: rm.description || rm.desc || "",
+      skills: Array.isArray(rm.skills) ? rm.skills : [],
+      stages: stages.map(function (s) {
+        return {
+          title: s.title || "Level",
+          timeframe: s.timeframe || "",
+          desc: s.desc || s.description || "",
+          topics: Array.isArray(s.topics) ? s.topics : [],
+          url: s.url || ""
+        };
+      }),
+      adminManaged: true
+    };
+  }
+
+  function mapNote(n) {
+    return {
+      title: n.title || "Untitled note",
+      type: n.type || "Handwritten",
+      subject: n.category || n.subject || "General",
+      date: toDate(n.createdAt || n.date),
+      size: n.size || "",
+      pages: n.pages || "",
+      desc: n.description || n.desc || "",
+      fileUrl: n.url || n.fileUrl || "",
+      url: n.url || n.fileUrl || "#",
+      adminManaged: true
+    };
+  }
+
+  function mapRecording(r) {
+    return {
+      title: r.title || "Untitled recording",
+      course: r.category || r.course || "General",
+      subject: r.category || r.subject || "General",
+      topic: r.title || r.topic || "",
+      date: toDate(r.createdAt || r.date),
+      duration: r.duration || "",
+      desc: r.description || r.desc || "",
+      link: r.url || r.link || "",
+      adminManaged: true
+    };
+  }
+
+  function applyContent(res) {
+    if (!res || !res.success || typeof window.DATA !== "object" || !window.DATA) return false;
+    var D = window.DATA;
+
+    if (Array.isArray(D.COURSES_DETAILED)) {
+      D.COURSES_DETAILED = D.COURSES_DETAILED.filter(function (x) { return !isAdminItem(x); });
+      (Array.isArray(res.courses) ? res.courses : []).forEach(function (c) {
+        D.COURSES_DETAILED.push(mapCourse(c));
+      });
+      D.COURSES = D.COURSES_DETAILED.map(function (c) {
+        return [c.title, c.icon, c.duration, c.level, c.shortDesc];
+      });
+    }
+
+    if (D.ROADMAPS && typeof D.ROADMAPS === "object") {
+      Object.keys(D.ROADMAPS).forEach(function (k) {
+        if (isAdminItem(D.ROADMAPS[k])) delete D.ROADMAPS[k];
+      });
+      (Array.isArray(res.roadmaps) ? res.roadmaps : []).forEach(function (rm) {
+        var base = String(rm.title || rm.role || "Roadmap").trim() || "Roadmap";
+        var key = base;
+        if (D.ROADMAPS[key] && !isAdminItem(D.ROADMAPS[key])) key = base + " (Admin)";
+        D.ROADMAPS[key] = mapRoadmap(rm);
+      });
+    }
+
+    if (Array.isArray(D.NOTES)) {
+      D.NOTES = D.NOTES.filter(function (x) { return !isAdminItem(x); });
+      (Array.isArray(res.notes) ? res.notes : []).forEach(function (n) {
+        D.NOTES.push(mapNote(n));
+      });
+    }
+
+    if (Array.isArray(D.RECORDINGS)) {
+      D.RECORDINGS = D.RECORDINGS.filter(function (x) { return !isAdminItem(x); });
+      (Array.isArray(res.recordings) ? res.recordings : []).forEach(function (r) {
+        D.RECORDINGS.push(mapRecording(r));
+      });
+    }
+
+    return true;
+  }
+
+  function rerender() {
+    var hash = String(location.hash || "#home");
+    // Never disrupt an in-progress AI interview / recording room.
+    if (/^#?(interviews|mockinterview)/i.test(hash)) return;
+    try { window.dispatchEvent(new Event("hashchange")); } catch (e) {}
+  }
+
+  var inFlight = null;
+  function syncPublicContent() {
+    if (inFlight) return inFlight;
+    inFlight = fetch(apiUrl("/api/public/content"), { credentials: "include", cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (res) {
+        if (applyContent(res)) rerender();
+        return res;
+      })
+      .catch(function () { return null; })
+      .then(function (res) { inFlight = null; return res; });
+    return inFlight;
+  }
+
+  window.AspirexContent = { refresh: syncPublicContent };
+
+  syncPublicContent();
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) syncPublicContent();
+  });
+  window.addEventListener("focus", syncPublicContent);
+  window.addEventListener("aspirex:content-updated", syncPublicContent);
 })();

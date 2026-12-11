@@ -40,9 +40,15 @@ body.auth-required > main { display: none !important; }
   gap: 16px;
 }
 
-.auth-brand img { width: 168px; height: auto; }
+.auth-brand img { width: 168px; height: auto; max-width: 100%; object-fit: contain; }
 .auth-brand span,
 .auth-footer span { color: var(--mut); font-size: 0.86rem; }
+
+/* Dark theme: render the navy wordmark in white so it stays readable. */
+:root[data-theme="dark"] .auth-brand img,
+:root[data-theme="dark"] .auth-footer img {
+  filter: brightness(0) invert(1);
+}
 
 .auth-page-grid {
   display: grid;
@@ -138,12 +144,53 @@ body.auth-required > main { display: none !important; }
 .auth-form .auth-forgot { justify-self: end; margin-top: -6px; }
 .auth-back-link { justify-self: center; }
 .auth-panel .auth-tabs { margin-bottom: 20px; }
+
+.auth-google-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: var(--tx);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.auth-google-btn:hover { border-color: var(--a); background: color-mix(in srgb, var(--a) 8%, transparent); }
+.auth-google-btn:disabled { cursor: wait; opacity: 0.7; }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  color: var(--mut);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
+}
+
 .auth-feedback { margin: 0; font-size: 0.86rem; font-weight: 600; }
 .auth-feedback.error { color: var(--bad); }
 .auth-feedback.success { color: var(--ok); }
 .auth-feedback:empty { display: none; }
 .auth-footer { justify-content: center; padding-top: 20px; }
-.auth-footer img { width: 112px; height: auto; }
+.auth-footer img { width: 112px; height: auto; max-width: 100%; object-fit: contain; }
 
 @media (max-width: 760px) {
   #auth-gate-overlay { align-items: start; padding: 20px 18px; }
@@ -188,4 +235,12 @@ body.auth-required > main { display: none !important; }
   .auth-form .auth-password-wrap input { padding-right: 68px; }
   .auth-benefits,
   .auth-footer { display: none; }
+}
+
+#auth-gate-card-slot .auth-checking {
+  margin: 0;
+  padding: 18px 4px;
+  color: var(--mut, #5b6475);
+  font-size: 0.95rem;
+  text-align: center;
 }

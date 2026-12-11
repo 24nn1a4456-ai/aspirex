@@ -89,6 +89,60 @@ GEMINI_API_KEY=your_gemini_api_key
 
 ---
 
+## 🔑 Google Sign-In Setup
+
+The login page shows **Continue with Google** plus email/password. The Google button is hidden until a Google OAuth client is configured, so students never see a "not configured" error.
+
+1. Open **Google Cloud Console → APIs & Services → Credentials**.
+2. Configure the OAuth consent screen (External is fine for testing; add your own Google account as a test user).
+3. Create **Credentials → OAuth client ID → Web application**.
+4. Add the authorized origins and redirect URIs:
+
+   | Field | Local development | Production |
+   | --- | --- | --- |
+   | Authorized JavaScript origin | `http://localhost:4000` | `https://your-domain.example` |
+   | Authorized redirect URI | `http://localhost:3000/api/auth/google/callback` | `https://api.your-domain.example/api/auth/google/callback` |
+
+5. Copy the generated values into `.env` and restart the backend:
+   ```env
+   APP_BASE_URL=http://localhost:4000
+   GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=your-client-secret
+   # Optional if the callback is not on the same host as the API:
+   # GOOGLE_OAUTH_REDIRECT=http://localhost:3000/api/auth/google/callback
+   ```
+6. Verify with `GET /api/auth/google/status`; it should return `{"success":true,"configured":true}`.
+
+Google sign-in creates a normal student account on first use and links the Google ID to an existing account with the same verified email. When the variables are absent, no request is sent to Google and the button is simply hidden.
+
+---
+
+## 🗄️ Supabase Setup (cloud login storage)
+
+Supabase Auth stores and verifies email/password accounts when configured. The app keeps its signed session cookie and per-student progress locally, and mirrors each account's Supabase user ID, so existing data is untouched.
+
+1. Open **Supabase Dashboard → Project Settings → API Keys**.
+2. Copy the **Project URL**, **publishable (anon) key**, and **secret (service_role) key**.
+3. Add them to `.env` and restart the backend:
+   ```env
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_ANON_KEY=your-publishable-key
+   SUPABASE_SERVICE_ROLE_KEY=your-secret-key
+   ```
+4. Verify with `GET /api/auth/supabase/status` (`configured:true`, `reachable:true`) or, while signed in as admin, `GET /api/admin/supabase`.
+
+Behaviour:
+
+- **New sign-ups** are created in Supabase Auth with a confirmed email, then mirrored locally.
+- **Sign-ins** are verified against Supabase first.
+- **Existing local accounts** keep working and are linked to Supabase on their next successful sign-in (the password is only available at that moment).
+- **Password resets** update both the local hash and the Supabase password.
+- If Supabase is unreachable, the backend falls back to local password hashes so no student is locked out.
+
+The secret/service_role key is only read by the backend. Never expose it in frontend code. `backend/supabase_schema.sql` remains optional and is only needed if you later move tables (notes, interview history, etc.) into Supabase; the login integration itself does not require it.
+
+---
+
 ## 📁 Project Structure
 
 ```text
@@ -97,7 +151,8 @@ aspirex-main/
 │   ├── server.js               # HTTP server, auth, AI proxy, static assets & session APIs
 │   ├── interview-agent.js      # Adaptive questioning, 6-criteria evaluation & roadmap engine
 │   ├── interview-models.js     # Normalized models & validation for sessions, questions, responses, scores, reports & history
-│   ├── supabase_schema.sql     # PostgreSQL / Supabase schema with RLS policies
+│   ├── supabase.js             # Supabase Auth bridge (create/verify/link accounts, fail-soft fallback)
+│   ├── supabase_schema.sql     # Optional PostgreSQL / Supabase schema with RLS policies
 │   └── tests/
 │       └── interview.test.js   # Automated API & media cleanup lifecycle tests
 ├── frontend/

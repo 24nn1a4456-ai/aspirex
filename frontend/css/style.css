@@ -147,6 +147,13 @@ header {
   display: block;
   height: 27px;
   width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* Keep the navy wordmark legible on the dark theme without a second asset. */
+:root[data-theme="dark"] .logo img {
+  filter: brightness(0) invert(1);
 }
 
 nav {
@@ -4543,8 +4550,9 @@ body.dark .course-card h3,
   height: 84px;
 }
 .page-loader-logo {
-  width: 44px;
-  height: 44px;
+  width: 64px;
+  height: auto;
+  max-width: 60vw;
   object-fit: contain;
   animation: logoPop 0.9s ease-in-out infinite alternate;
 }

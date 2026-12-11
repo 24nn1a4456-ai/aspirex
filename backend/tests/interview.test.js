@@ -11,8 +11,13 @@ const vm = require('node:vm');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aspirex-test-'));
 const tmpDbPath = path.join(tmpDir, 'test_db.json');
 process.env.ASPIREX_DB_PATH = tmpDbPath;
+// Keep automated tests fully hermetic: never create accounts in Supabase.
+process.env.ASPIREX_DISABLE_SUPABASE = '1';
+// Isolated admin credentials for this test process only.
+process.env.ADMIN_USERNAME = 'test-admin';
+process.env.ADMIN_PASSWORD = 'test-admin-pass';
 
-const { createAppServer } = require('../server');
+const { createAppServer, buildSttInstruction } = require('../server');
 const interviewModels = require('../interview-models');
 const interviewAgent = require('../interview-agent');
 
@@ -162,22 +167,20 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
   assert.equal(created.data.sessionState.avatar.interviewerName, 'Alex Morgan');
   assert.equal(created.data.sessionState.report, undefined);
 
+  // The session must start in the questioning phase with question 1 already
+  // generated: there is no "Are you ready?" gate.
+  assert.equal(created.data.sessionState.phase, 'questioning');
+  assert.equal(created.data.sessionState.questionNumber, 1);
+  assert.ok(created.data.sessionState.currentQuestion);
+  const q1Text = created.data.sessionState.currentQuestion.text;
+  assert.ok(q1Text.length > 15);
+  assert.ok(String(created.data.greetingText || '').includes(q1Text));
+
   const sid = created.data.sessionId;
 
   // Report is forbidden while interview is still active
   const earlyReport = await requestJson('GET', `/api/interview/sessions/${sid}/report`, undefined, cookie);
   assert.equal(earlyReport.status, 403);
-
-  // 1. Confirm ready -> Question 1
-  const q1Turn = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
-    transcript: 'Yes, I am ready to begin.',
-    remainingSeconds: 880
-  }, cookie);
-  assert.equal(q1Turn.status, 200);
-  assert.equal(q1Turn.data.action, 'question');
-  assert.equal(q1Turn.data.sessionState.questionNumber, 1);
-  const q1Text = q1Turn.data.sessionState.currentQuestion.text;
-  assert.ok(q1Text.length > 15);
 
   // 2. Strict No-Hints policy check
   const hintTurn = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
@@ -255,7 +258,6 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
     interviewerGender: 'female'
   }, cookie);
   const wsid = weakCreated.data.sessionId;
-  await requestJson('POST', `/api/interview/sessions/${wsid}/turn`, { transcript: 'Yes I am ready' }, cookie);
   await requestJson('POST', `/api/interview/sessions/${wsid}/turn`, { transcript: 'I dont know the answer to this question' }, cookie);
   const weakEnd = await requestJson('POST', `/api/interview/sessions/${wsid}/end`, {}, cookie);
   assert.ok(weakEnd.data.report.overallScore100 < 40, `Expected weak non-answer score < 40, got ${weakEnd.data.report.overallScore100}`);
@@ -272,6 +274,176 @@ test('Complete adaptive interview lifecycle, 6-criteria evaluation, no-repeat, r
   assert.ok(Object.values(savedDb.candidateResponses).some(r => r.sessionId === sid));
   assert.ok(Object.values(savedDb.evaluationScores).some(e => e.sessionId === sid));
   assert.ok(Object.values(savedDb.interviewReports).some(rep => rep.sessionId === sid));
+});
+
+test('Session creation generates exactly one opening question with correct numbering and safe retries', async () => {
+  const login = await requestJson('POST', '/api/auth/login', {
+    email: 'alpha@example.com',
+    password: 'password123'
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.cookie;
+
+  const created = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'Technical',
+    role: 'Frontend Engineer',
+    technology: 'JavaScript',
+    difficulty: 'Easy',
+    durationMinutes: 15,
+    numQuestions: 4,
+    interviewerGender: 'female',
+    interviewerPersonality: 'friendly'
+  }, cookie);
+  assert.equal(created.status, 201);
+
+  const state = created.data.sessionState;
+  assert.equal(state.phase, 'questioning');
+  assert.equal(state.questionNumber, 1);
+  assert.ok(state.currentQuestion && state.currentQuestion.text);
+  assert.ok(state.currentQuestion.text.length > 15);
+
+  // Exactly one greeting and one question at creation; no readiness gate.
+  const greetingTurns = state.transcript.filter(t => t.type === 'greeting');
+  const questionTurns = state.transcript.filter(t => t.type === 'question');
+  assert.equal(greetingTurns.length, 1);
+  assert.equal(questionTurns.length, 1);
+  assert.ok(questionTurns[0].text.includes(state.currentQuestion.text));
+  assert.doesNotMatch(greetingTurns[0].text, /are you ready|let me know when you'?re ready|say "i am ready"/i);
+
+  const sid = created.data.sessionId;
+  const q1Id = state.currentQuestion.id;
+  const q1Text = state.currentQuestion.text;
+
+  // Reads and reconnects must not create another session or regenerate Q1.
+  const fetch1 = await requestJson('GET', `/api/interview/sessions/${sid}`, undefined, cookie);
+  const fetch2 = await requestJson('GET', `/api/interview/sessions/${sid}`, undefined, cookie);
+  assert.equal(fetch1.data.sessionState.currentQuestion.id, q1Id);
+  assert.equal(fetch2.data.sessionState.currentQuestion.id, q1Id);
+  assert.equal(fetch2.data.sessionState.questionNumber, 1);
+  assert.equal(fetch2.data.sessionState.transcript.filter(t => t.type === 'question').length, 1);
+
+  // A repeat request must not duplicate the question or advance numbering.
+  const repeat = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Could you repeat the question?'
+  }, cookie);
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.data.action, 'repeat');
+  assert.ok(repeat.data.spokenText.includes(q1Text));
+  assert.equal(repeat.data.sessionState.currentQuestion.id, q1Id);
+  assert.equal(repeat.data.sessionState.questionNumber, 1);
+  assert.equal(repeat.data.sessionState.transcript.filter(t => t.type === 'question').length, 1);
+
+  // A real answer is accepted without any readiness confirmation and evaluated.
+  const answer = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
+    transcript: 'Closures let an inner function keep access to the variables of its enclosing scope even after the outer function returns, which is useful for data privacy and callbacks.'
+  }, cookie);
+  assert.equal(answer.status, 200);
+  assert.ok(['followup', 'question', 'conclude'].includes(answer.data.action));
+  assert.ok(answer.data.sessionState.questionNumber >= 1);
+  assert.ok(answer.data.sessionState.transcript.some(t => t.speaker === 'candidate' && /closures/i.test(t.text)));
+});
+
+test('Candidate name correction updates only the interview session, never the account', async () => {
+  const login = await requestJson('POST', '/api/auth/login', {
+    email: 'alpha@example.com',
+    password: 'password123'
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.cookie;
+
+  const meBefore = await requestJson('GET', '/api/auth/me', undefined, cookie);
+  assert.equal(meBefore.status, 200);
+  assert.equal(meBefore.data.authenticated, true);
+  const accountName = meBefore.data.user.name;
+  assert.ok(accountName);
+
+  const otherLogin = await requestJson('POST', '/api/auth/login', {
+    email: 'beta@example.com',
+    password: 'password123'
+  });
+  const otherCookie = otherLogin.cookie;
+
+  const created = await requestJson('POST', '/api/interview/sessions', {
+    interviewType: 'HR',
+    role: 'Software Engineer',
+    difficulty: 'Easy',
+    durationMinutes: 10,
+    numQuestions: 2,
+    interviewerGender: 'female'
+  }, cookie);
+  assert.equal(created.status, 201);
+  const sid = created.data.sessionId;
+
+  const spoken = 'My name is M Manjeesh Raviya and I have three years of experience building web applications.';
+  const turn = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, { transcript: spoken }, cookie);
+  assert.equal(turn.status, 200);
+  // The spoken words are stored verbatim: the backend never rewrites a name
+  // using the profile name.
+  const candidateTurn = turn.data.sessionState.transcript.find(t => t.speaker === 'candidate');
+  assert.ok(candidateTurn);
+  assert.ok(candidateTurn.text.includes('M Manjeesh Raviya'));
+
+  // Another student cannot correct this session.
+  const forbidden = await requestJson('POST', `/api/interview/sessions/${sid}/correct-name`, {
+    name: 'Hacker Name'
+  }, otherCookie);
+  assert.equal(forbidden.status, 403);
+
+  // Invalid names are rejected.
+  const invalid = await requestJson('POST', `/api/interview/sessions/${sid}/correct-name`, {
+    name: 'A'
+  }, cookie);
+  assert.equal(invalid.status, 400);
+
+  const corrected = await requestJson('POST', `/api/interview/sessions/${sid}/correct-name`, {
+    name: 'Manjus Raviya',
+    misrecognized: 'M Manjeesh Raviya'
+  }, cookie);
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.data.success, true);
+  assert.equal(corrected.data.candidateName, 'Manjus Raviya');
+  assert.equal(corrected.data.sessionState.candidateName, 'Manjus Raviya');
+  const correctedText = corrected.data.sessionState.transcript.map(t => t.text).join('\n');
+  assert.ok(correctedText.includes('Manjus Raviya'));
+  assert.ok(!correctedText.includes('M Manjeesh Raviya'));
+
+  // Correction is persisted on the session.
+  const refetched = await requestJson('GET', `/api/interview/sessions/${sid}`, undefined, cookie);
+  assert.equal(refetched.data.sessionState.candidateName, 'Manjus Raviya');
+  assert.ok(refetched.data.sessionState.transcript.map(t => t.text).join('\n').includes('Manjus Raviya'));
+
+  // The stored account name is untouched by the interview correction.
+  const meAfter = await requestJson('GET', '/api/auth/me', undefined, cookie);
+  assert.equal(meAfter.data.user.name, accountName);
+
+  // The corrected name flows through to the final report.
+  const end = await requestJson('POST', `/api/interview/sessions/${sid}/end`, {}, cookie);
+  assert.equal(end.status, 200);
+  assert.ok(end.data.report);
+  assert.ok(end.data.report.categoryWisePerformance.technicalCorrectness);
+});
+
+test('Server STT instruction treats the profile name as spelling guidance only', () => {
+  const withHint = buildSttInstruction({ name: 'Manjus Raviya' }, {}, '');
+  assert.match(withHint, /Manjus Raviya/);
+  assert.match(withHint, /source of truth/i);
+  assert.match(withHint, /Never invent/i);
+  assert.match(withHint, /Preserve proper nouns/i);
+  assert.doesNotMatch(withHint, /replace the transcription/i);
+  assert.doesNotMatch(withHint, /insert the profile name/i);
+
+  // An explicit per-request name hint takes precedence over the profile name.
+  const explicit = buildSttInstruction({ name: 'Profile Name' }, { nameHint: 'Explicit Name' }, '');
+  assert.match(explicit, /Explicit Name/);
+  assert.doesNotMatch(explicit, /Profile Name/);
+
+  // Newlines/CRLF from a hint cannot break the instruction structure.
+  const sanitized = buildSttInstruction({ name: 'Bad\nName' }, {}, '');
+  assert.match(sanitized, /Bad Name/);
+
+  const none = buildSttInstruction({}, {}, '');
+  assert.doesNotMatch(none, /Spelling hint only/i);
+  assert.match(none, /Never invent/i);
 });
 
 test('Voice engine stops all camera and microphone tracks cleanly on cleanupAll()', async () => {
@@ -507,25 +679,11 @@ test('AI repeats current question on varied repeat phrases and accurately analyz
   assert.equal(created.status, 201);
   const sid = created.data.sessionId;
 
-  // Repeat during greeting must repeat greeting without prematurely jumping to Q1
-  const greetRepeat = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
-    transcript: 'repeat it',
-    remainingSeconds: 895
-  }, cookie);
-  assert.equal(greetRepeat.status, 200);
-  assert.equal(greetRepeat.data.action, 'repeat');
-  assert.equal(greetRepeat.data.sessionState.phase, 'greeting');
-  assert.equal(greetRepeat.data.sessionState.questionNumber, 0);
-
-  // Confirm ready -> Q1
-  const q1 = await requestJson('POST', `/api/interview/sessions/${sid}/turn`, {
-    transcript: 'Yes, I am ready',
-    remainingSeconds: 890
-  }, cookie);
-  assert.equal(q1.status, 200);
-  assert.equal(q1.data.action, 'question');
-  assert.equal(q1.data.sessionState.questionNumber, 1);
-  const q1Text = q1.data.sessionState.currentQuestion.text;
+  // Question 1 is already active at session creation; no readiness gate.
+  assert.equal(created.data.sessionState.phase, 'questioning');
+  assert.equal(created.data.sessionState.questionNumber, 1);
+  const q1Text = created.data.sessionState.currentQuestion.text;
+  assert.ok(q1Text.length > 15);
 
   // Multiple natural repeat phrases must all repeat Q1 without advancing or grading
   for (const phrase of [
@@ -604,7 +762,7 @@ test('AI repeats current question on varied repeat phrases and accurately analyz
   const dc = endRes.data.report.deliveryCoaching;
   assert.ok(dc && dc.dimensions);
   assert.equal(dc.observedSignals.clarifyingQuestionsAsked, 3);
-  assert.equal(dc.observedSignals.repeatRequests, 5);
+  assert.equal(dc.observedSignals.repeatRequests, 4);
   assert.equal(dc.observedSignals.hintRequests, 1);
   assert.ok(Array.isArray(dc.nextInterviewImprovements) && dc.nextInterviewImprovements.length >= 3);
 });
@@ -629,7 +787,6 @@ test('Post-interview report scores way of answering, clarity, confidence, and be
     interviewerGender: 'male'
   }, cookie);
   const strongId = strongSess.data.sessionId;
-  await requestJson('POST', `/api/interview/sessions/${strongId}/turn`, { transcript: 'Yes, I am ready' }, cookie);
   await requestJson('POST', `/api/interview/sessions/${strongId}/turn`, {
     transcript: 'First, synchronous execution blocks the thread until completion, whereas asynchronous non-blocking I/O delegates work to libuv or the OS kernel. Because Node.js runs JavaScript on a single event loop, using promises ensures high throughput. For example, in my project I built an API gateway using async Redis cache-aside lookups, which handles 10x concurrent traffic cleanly.'
   }, cookie);
@@ -652,7 +809,6 @@ test('Post-interview report scores way of answering, clarity, confidence, and be
     interviewerGender: 'female'
   }, cookie);
   const weakId = weakSess.data.sessionId;
-  await requestJson('POST', `/api/interview/sessions/${weakId}/turn`, { transcript: 'I am ready' }, cookie);
   await requestJson('POST', `/api/interview/sessions/${weakId}/pause`, {
     paused: true,
     integrityEvent: { type: 'tab_hidden', detail: 'Switched tab' }
@@ -671,4 +827,217 @@ test('Post-interview report scores way of answering, clarity, confidence, and be
   assert.ok(weakDc.observedSignals.hedgeCount >= 3);
   assert.ok(weakDc.observedSignals.integrityEvents >= 1);
   assert.ok(weakDc.nextInterviewImprovements.some(t => /STAR/i.test(t)));
+});
+
+test('Admin CRUD for courses, roadmaps, recordings and notes syncs to public content and hides unpublished or deleted items', async () => {
+  // Requires a fresh hermetic DB (ASPIREX_DB_PATH) so no production data is touched.
+  const login = await requestJson('POST', '/api/admin/login', {
+    username: 'test-admin',
+    password: 'test-admin-pass'
+  });
+  assert.equal(login.status, 200);
+  const adminCookie = login.cookie;
+
+  const unauth = await requestJson('GET', '/api/admin/courses');
+  assert.equal(unauth.status, 401);
+
+  const stamp = Date.now();
+  const collections = ['courses', 'roadmaps', 'recordings', 'notes'];
+
+  for (const collection of collections) {
+    const title = `Sync Test ${collection} ${stamp}`;
+    // Published item must appear on the public endpoint.
+    const created = await requestJson('POST', `/api/admin/${collection}`, {
+      title,
+      description: 'Temporary admin sync test item',
+      category: 'General',
+      published: true
+    }, adminCookie);
+    assert.equal(created.status, 201);
+    const id = created.data.item.id;
+    assert.ok(id);
+
+    let pub = await requestJson('GET', '/api/public/content');
+    assert.equal(pub.status, 200);
+    assert.ok(pub.data[collection].some(x => x.id === id && x.title === title), `${collection} published item missing from public content`);
+
+    // Editing is reflected immediately.
+    const editedTitle = title + ' edited';
+    const updated = await requestJson('PUT', `/api/admin/${collection}/${id}`, {
+      title: editedTitle
+    }, adminCookie);
+    assert.equal(updated.status, 200);
+    pub = await requestJson('GET', '/api/public/content');
+    assert.ok(pub.data[collection].some(x => x.id === id && x.title === editedTitle), `${collection} edit not reflected publicly`);
+
+    // Unpublishing hides it.
+    const unpublished = await requestJson('PUT', `/api/admin/${collection}/${id}`, {
+      published: false
+    }, adminCookie);
+    assert.equal(unpublished.status, 200);
+    pub = await requestJson('GET', '/api/public/content');
+    assert.ok(!pub.data[collection].some(x => x.id === id), `${collection} unpublished item still public`);
+
+    // Deleting removes it permanently.
+    const deleted = await requestJson('DELETE', `/api/admin/${collection}/${id}`, undefined, adminCookie);
+    assert.equal(deleted.status, 200);
+    pub = await requestJson('GET', '/api/public/content');
+    assert.ok(!pub.data[collection].some(x => x.id === id), `${collection} deleted item still public`);
+  }
+
+  // Unpublished items never leak through the public endpoint even when created unpublished.
+  const draft = await requestJson('POST', '/api/admin/courses', {
+    title: `Draft Course ${stamp}`,
+    published: false
+  }, adminCookie);
+  assert.equal(draft.status, 201);
+  const pub = await requestJson('GET', '/api/public/content');
+  assert.ok(!pub.data.courses.some(x => x.id === draft.data.item.id));
+});
+
+test('React compatibility name correction: ownership, report sync, unrelated content preserved, account unchanged', async () => {
+  // Self-contained accounts so the test does not depend on another test's setup.
+  const stamp = Date.now();
+  const regA = await requestJson('POST', '/api/auth/register', {
+    name: 'Compat Student A',
+    email: `compat-a-${stamp}@example.com`,
+    password: 'password123'
+  });
+  assert.equal(regA.status, 201);
+  const cookieA = regA.cookie;
+
+  const regB = await requestJson('POST', '/api/auth/register', {
+    name: 'Compat Student B',
+    email: `compat-b-${stamp}@example.com`,
+    password: 'password123'
+  });
+  assert.equal(regB.status, 201);
+  const cookieB = regB.cookie;
+
+  const meBefore = await requestJson('GET', '/api/auth/me', undefined, cookieA);
+  assert.equal(meBefore.status, 200);
+  const accountName = meBefore.data.user.name;
+  assert.ok(accountName);
+
+  const q1 = 'Tell me about your React and Node.js experience and a project you are proud of.';
+  const created = await requestJson('POST', '/api/interview/session', {
+    targetRole: 'Frontend Engineer',
+    questions: [{ id: 'q1', questionText: q1, topic: 'Frontend' }]
+  }, cookieA);
+  assert.equal(created.status, 200);
+  assert.equal(created.data.success, true);
+  const sessId = created.data.session.id;
+  assert.ok(sessId);
+  assert.equal(created.data.session.questions.length, 1);
+
+  // A real answer containing the misrecognized name plus technical terms and an
+  // unrelated historical name that must never be rewritten.
+  const answerText = 'My name is M Manjeesh Raviya. I built a dashboard with React and Node.js and studied Grace Hopper for inspiration.';
+  const ans = await requestJson('POST', '/api/interview/question/q1/answer', {
+    sessionId: sessId,
+    questionText: q1,
+    answerText
+  }, cookieA);
+  assert.equal(ans.status, 200);
+
+  // Complete first so a saved report copy exists in db.interviews.
+  const completed = await requestJson('POST', `/api/interview/session/${sessId}/complete`, {}, cookieA);
+  assert.equal(completed.status, 200);
+  assert.ok(completed.data.analysis);
+  const scoreBefore = completed.data.analysis.overallScore;
+  const roleBefore = completed.data.analysis.role;
+
+  // Another student can never correct this interview.
+  const forbidden = await requestJson('POST', `/api/interview/session/${sessId}/correct-name`, {
+    name: 'Hacker Name', misrecognized: 'M Manjeesh Raviya'
+  }, cookieB);
+  assert.equal(forbidden.status, 404);
+
+  // Invalid names are rejected.
+  const invalid = await requestJson('POST', `/api/interview/session/${sessId}/correct-name`, { name: 'A' }, cookieA);
+  assert.equal(invalid.status, 400);
+
+  // Valid correction on the singular compatibility endpoint.
+  const corrected = await requestJson('POST', `/api/interview/session/${sessId}/correct-name`, {
+    name: 'Manjus Raviya',
+    misrecognized: 'M Manjeesh Raviya'
+  }, cookieA);
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.data.success, true);
+  assert.equal(corrected.data.candidateName, 'Manjus Raviya');
+  assert.equal(corrected.data.session.id, sessId);
+  assert.equal(corrected.data.session.targetRole, 'Frontend Engineer');
+
+  // The saved report copy is synchronized: wrong name gone, correct name present.
+  const analysis = await requestJson('GET', `/api/interview/session/${sessId}/analysis`, undefined, cookieA);
+  assert.equal(analysis.status, 200);
+  const serialized = JSON.stringify(analysis.data.analysis);
+  assert.ok(serialized.includes('Manjus Raviya'), 'corrected name missing from saved report');
+  assert.ok(!serialized.includes('M Manjeesh Raviya'), 'misrecognized name still in saved report');
+  // Unrelated answer content, technical terms and scores are preserved.
+  assert.ok(serialized.includes('React'));
+  assert.ok(serialized.includes('Node.js'));
+  assert.ok(serialized.includes('Grace Hopper'));
+  assert.equal(analysis.data.analysis.overallScore, scoreBefore);
+  assert.equal(analysis.data.analysis.role, roleBefore);
+
+  // Latest-session lookup keeps the same identifier and exposes the report.
+  const latest = await requestJson('GET', '/api/interview/session/latest/user', undefined, cookieA);
+  assert.equal(latest.status, 200);
+  assert.equal(latest.data.session.id, sessId);
+  assert.ok(latest.data.analysis);
+
+  // The stored account name is untouched by the interview correction.
+  const meAfter = await requestJson('GET', '/api/auth/me', undefined, cookieA);
+  assert.equal(meAfter.data.user.name, accountName);
+});
+
+test('Frontend bundles use same-origin API paths and never hard-code localhost:3000', () => {
+  const root = path.join(__dirname, '..', '..');
+  const files = [
+    'frontend/interview-app/interview-app.js',
+    'frontend/js/app.js',
+    'frontend/js/interview-name-fix.js',
+    'frontend/index.html'
+  ];
+  for (const rel of files) {
+    const file = path.join(root, rel);
+    assert.ok(fs.existsSync(file), `missing ${rel}`);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes('localhost:3000'), `${rel} still hard-codes localhost:3000`);
+    assert.ok(!text.includes('127.0.0.1:3000'), `${rel} still hard-codes 127.0.0.1:3000`);
+  }
+  const bundle = fs.readFileSync(path.join(root, 'frontend/interview-app/interview-app.js'), 'utf8');
+  // The active React bundle must resolve the signed-in user from its own origin.
+  assert.ok(bundle.includes('fetch("/api/auth/me")') || bundle.includes("fetch('/api/auth/me')") || bundle.includes('/api/auth/me'),
+    'active bundle no longer requests /api/auth/me');
+});
+
+test('Auth gate always renders a visible state instead of an empty welcome dialog', () => {
+  const root = path.join(__dirname, '..', '..');
+  const appJs = fs.readFileSync(path.join(root, 'frontend/js/app.js'), 'utf8');
+  const authCss = fs.readFileSync(path.join(root, 'frontend/css/auth-gate.css'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'frontend/index.html'), 'utf8');
+  // The dialog is seeded with a status message and a recoverable fallback.
+  assert.ok(appJs.includes('Checking your student session'), 'auth card loading seed missing');
+  assert.ok(appJs.includes('The sign-in form could not be loaded'), 'auth card fallback missing');
+  // A stalled /api/auth/me call must settle and render the guest view.
+  assert.ok(/setTimeout\(function \(\) \{[\s\S]*?settleAuth\(null\)/.test(appJs), 'auth safety timeout missing');
+  assert.ok(authCss.includes('.auth-checking'), 'auth checking style missing');
+  // Cache-busted assets so the hardened gate is actually loaded.
+  assert.ok(html.includes('js/app.js?v=20'), 'app.js cache-bust not bumped');
+  assert.ok(html.includes('css/auth-gate.css?v=6'), 'auth-gate.css cache-bust not bumped');
+});
+
+test('Resume upload rejects unreadable or unsupported files instead of scoring them as empty resumes', () => {
+  const root = path.join(__dirname, '..', '..');
+  const bundle = fs.readFileSync(path.join(root, 'frontend/interview-app/interview-app.js'), 'utf8');
+  // The invalid-file branch must surface the extraction error (alert is the
+  // fallback because the embedded app has no toast provider) and must not call
+  // the commit function with an empty resume.
+  assert.ok(bundle.includes('Could not read that file'), 'resume extraction error fallback missing');
+  assert.ok(!bundle.includes('catch{ho(i.name,"Resume: "+i.name)}'),
+    'resume errors are silently accepted as empty resumes again');
+  // The active UI intentionally supports PDF and TXT only.
+  assert.ok(bundle.includes('Supports PDF and TXT files'), 'supported resume formats label changed');
 });
