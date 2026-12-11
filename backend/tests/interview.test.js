@@ -1147,3 +1147,67 @@ test('/admin serves admin.html and every admin mutation refreshes public content
   assert.ok(app.includes('window.addEventListener("storage"'));
   assert.ok(app.includes('e.key === "aspirex:content-updated"'));
 });
+
+test('Gemini transcription has a real provider call, valid separate inlineData, supported model, silence guard, and honest name hints', async () => {
+  const root = path.join(__dirname, '..', '..');
+  const serverSource = fs.readFileSync(path.join(root, 'backend/server.js'), 'utf8');
+  assert.ok(serverSource.includes('function callGeminiRest'), 'callGeminiRest must exist');
+  assert.ok(serverSource.includes("callGeminiRest('gemini-3.5-flash-lite'"), 'supported transcription model missing');
+  assert.ok(!serverSource.includes('callGeminiRest(\'gemini-2.5-flash\''));
+  assert.ok(!serverSource.includes("callGeminiRest('gemini-2.5-flash'"));
+  assert.ok(!serverSource.includes('{ text: buildSttInstruction(user, hintBody), inlineData:'), 'text + inlineData shared one Part');
+  assert.ok(serverSource.includes('{ text: buildSttInstruction(user, hintBody) },'));
+  assert.ok(serverSource.includes('{ inlineData: { mimeType, data: audioBase64 } }'));
+  assert.ok(serverSource.includes('function wavBufferHasAudibleSamples'));
+  assert.ok(serverSource.includes('function base64WavIsKnownSilent'));
+
+  const sttInstruction = buildSttInstruction({ name: 'Spelling Hint Name' }, {});
+  assert.match(sttInstruction, /Spelling hint only/i);
+  assert.match(sttInstruction, /Spelling Hint Name/);
+  assert.match(sttInstruction, /ONLY to spell that same name when the audio clearly contains it/i);
+  assert.match(sttInstruction, /Never insert or substitute it/i);
+  assert.match(sttInstruction, /Never invent, add, complete, or guess an initial, title, first name, or surname/i);
+  assert.match(sttInstruction, /If audio is silent.*return an empty transcript/i);
+  assert.match(sttInstruction, /Never output a name or any other words merely because a spelling hint was provided/i);
+  assert.match(sttInstruction, /audio is always the source of truth/i);
+
+  // Known-silent PCM16 WAV returns no transcript without requiring provider key.
+  const sampleRate = 16000;
+  const dataSize = sampleRate * 2;
+  const wav = Buffer.alloc(44 + dataSize);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + dataSize, 4);
+  wav.write('WAVE', 8);
+  wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataSize, 40);
+
+  const registration = await requestJson('POST', '/api/auth/register', {
+    name: 'Silent Test',
+    email: `silent-${Date.now()}@example.com`,
+    password: 'password123'
+  });
+  assert.equal(registration.status, 201);
+  const silent = await requestJson('POST', '/api/stt/transcribe', {
+    audioBase64: wav.toString('base64'),
+    mimeType: 'audio/wav'
+  }, registration.cookie);
+  assert.equal(silent.status, 200);
+  assert.equal(silent.data.success, true);
+  assert.equal(silent.data.transcript, '');
+  assert.equal(silent.data.provider, 'local-silence-check');
+
+  // Failed transcription cannot quietly become an empty successful answer.
+  const active = fs.readFileSync(path.join(root, 'interview-ui/src/pages/candidate/AIMockInterviewPage.jsx'), 'utf8');
+  assert.ok(active.includes('transcriptionFailedRef'));
+  assert.ok(active.includes('if (!forceSkip && !recordedText)'));
+  assert.ok(active.includes('Speech transcription failed'));
+  assert.ok(active.includes('or use Skip Question') || active.includes('or type your answer'));
+});

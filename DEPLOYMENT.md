@@ -7,6 +7,12 @@ implements. It intentionally contains **no secret values**.
 
 - `backend/server.js` is the API and authentication server. It serves every
   `/api/*` route; it is not the production frontend web server.
+- `frontend/production-server.js` is the **production** static server + secure
+  reverse proxy. It serves `frontend/`, routes `/admin`, `/admin/`, `/admin.html`,
+  preserves SPA routes, exposes `/healthz`, proxies `/api` + `/uploads`, forwards
+  methods, query strings, streaming bodies, cookies, authorization, `Set-Cookie`,
+  and forwarded headers, enforces upstream timeouts, blocks dotfiles/path
+  traversal/unsafe proxy targets, and handles graceful `SIGTERM`.
 - `frontend/dev-server.js` is a **development-only** static server + proxy. It
   serves `frontend/` and proxies `/api` and `/uploads` to the backend.
 - The active interview UI is `frontend/interview-app/interview-app.js` mounted
@@ -55,13 +61,20 @@ npm ci --omit=dev        # no runtime dependencies today; keeps installs reprodu
 NODE_ENV=production PORT=3000 node backend/server.js
 ```
 
-Production frontend + reverse proxy (same origin; serve `frontend/` as `root`,
-not `frontend/dev-server.js`):
+Production frontend + reverse proxy (same origin; Node.js built-ins; no Nginx
+required):
 
 ```bash
-nginx -t                 # validate the site configuration
-nginx -s reload          # or use the host service manager to restart nginx
+NODE_ENV=production node frontend/production-server.js
 ```
+
+Set `PORT`, `BACKEND_URL`, and optional `UPSTREAM_TIMEOUT_MS` in the process
+environment. `PORT` defaults to `3000`; `BACKEND_URL` defaults to
+`http://localhost:3000`. Bind address is `0.0.0.0`. `BACKEND_URL` must be an
+`http(s)` origin without embedded credentials. `/healthz` returns
+`{"status":"ok"}`. Do **not** run `frontend/dev-server.js` in production.
+
+An Nginx alternative remains documented below.
 
 Health check:
 
@@ -83,7 +96,129 @@ cd frontend && PORT=4000 BACKEND_URL=http://localhost:3000 node dev-server.js
 `frontend/dev-server.js` injects `window.ASPIREX_API_BASE` for the current
 origin and proxies `/api` and `/uploads`; it is not a production requirement.
 
-## Reverse proxy (same origin)
+## Railway production (two Node services, no Nginx)
+
+Create two Railway services from this repository. Do not run
+`frontend/dev-server.js`. No secrets below are shown; set secret **names** with
+values in Railway's encrypted variables, not in `.env` committed to Git.
+
+### `Frontend` service
+
+```text
+Root Directory:       /
+Build Command:        npm ci
+Start Command:        node frontend/production-server.js
+Healthcheck Path:     /healthz
+```
+
+Variables:
+
+```text
+PORT                  Railway injects this; do not hard-code a conflicting port
+BACKEND_URL           http://${{Backend.RAILWAY_PRIVATE_DOMAIN}}:${{Backend.PORT}}
+UPSTREAM_TIMEOUT_MS   30000   # optional; 1..120000 milliseconds
+```
+
+`BACKEND_URL` may instead point to the backend public HTTPS origin, e.g.
+`https://${{Backend.RAILWAY_PUBLIC_DOMAIN}}`, when private networking is not
+used. It must not contain embedded credentials. Replace `Backend` with the actual
+Railway service name if it is not `Backend`. Private-network target port must
+match backend `PORT`. `BACKEND_URL` is server-only; browser API calls remain
+same-origin `/api`, `/uploads`; do not set `window.ASPIREX_API_BASE` for this
+Railway layout.
+
+### `Backend` service
+
+```text
+Root Directory:       /
+Build Command:        npm ci
+Start Command:        node backend/server.js
+Healthcheck Path:     /api/health
+```
+
+Variables:
+
+```text
+NODE_ENV=production
+PORT                  Railway injects; don't hard-code; target port must match Frontend BACKEND_URL
+APP_BASE_URL=https://${{Frontend.RAILWAY_PUBLIC_DOMAIN}}
+ASPIREX_DB_PATH=/data/cc_db.local.json
+SESSION_SECRET=<secret>
+ADMIN_USERNAME=<secret>
+ADMIN_PASSWORD=<secret>
+```
+
+Optional external integrations, values supplied only in Railway secrets:
+
+```text
+GEMINI_API_KEY
+GEMINI_MODEL
+SARVAM_API_KEY
+LIVEAVATAR_API_KEY
+LIVEAVATAR_SANDBOX
+LIVEAVATAR_AVATAR_FEMALE
+LIVEAVATAR_AVATAR_MALE
+LIVEAVATAR_VOICE_FEMALE
+LIVEAVATAR_VOICE_MALE
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+GOOGLE_OAUTH_REDIRECT
+SUPABASE_URL
+SUPABASE_ANON_KEY / SUPABASE_PUBLISHABLE_KEY
+SUPABASE_SERVICE_ROLE_KEY / SUPABASE_SECRET_KEY
+RESEND_API_KEY
+RESEND_FROM_EMAIL
+```
+
+For Google sign-in, authorized JavaScript origin and production callback both use
+the frontend origin. Unless `GOOGLE_OAUTH_REDIRECT` explicitly overrides it,
+callback = `https://${{Frontend.RAILWAY_PUBLIC_DOMAIN}}/api/auth/google/callback`.
+If set, `GOOGLE_OAUTH_REDIRECT` must exactly match Google Cloud Console.
+
+`APP_BASE_URL` must be `https://` + frontend public domain, no path or trailing
+slash. HTTPS enables `Secure`. `CORS` accepts `APP_BASE_URL`. `X-Forwarded-Proto`
+/ `X-Forwarded-Host`, preserved by `frontend/production-server.js`, let backend
+generate correct `/uploads` public URLs.
+
+### Railway volumes
+
+Attach persistent volumes; ephemeral container filesystems are not production
+persistence. Back up before deploying and test restore.
+
+```text
+Backend volume mount: /data                 → ASPIREX_DB_PATH=/data/cc_db.local.json
+Backend volume mount: /app/backend/uploads → uploaded files, if repo root is /app
+```
+
+Do not mount volumes at `/app`, `/app/frontend`, `.env`, `.data` inside repo
+with test data, or Git files. Confirm actual repo root before choosing upload
+mount. Without a persistent upload volume, `/uploads/*` returns `404` after
+restart/deploy. Without a persistent DB volume, local JSON is lost. Supabase does
+not replace backend `/uploads` persistence in current code. Railway HTTPS is
+terminated by Railway; `X-Forwarded-Proto: https` is preserved. No `localhost`
+API URLs, test DB, `ASPIREX_DISABLE_SUPABASE`, or test credentials in production.
+
+### Same-origin routes in production
+
+```text
+/                    frontend/index.html
+/admin               frontend/admin.html
+/admin/              frontend/admin.html
+/admin.html          frontend/admin.html
+/admin*              no separate backend; only /admin, /admin/, /admin.html required
+/api/*               backend /api/*, methods + query + body + cookies + Authorization
+/uploads/*           backend /uploads/*, methods + query + streaming + cookies
+/healthz             production frontend readiness
+/api/health          backend readiness
+```
+
+Unknown non-asset routes fall back to student `index.html`; unknown assets return
+`404`. Static files use safe `public, max-age=31536000, immutable`; HTML uses
+`no-store`. HTML responses are no-store. `.env`, `.git`, `.data`, dotfiles, path
+traversal, symlink escape, backend environment variables, arbitrary proxy hosts,
+and schemes outside `http(s)` are blocked.
+
+## Reverse proxy (same origin; Nginx alternative)
 
 The proxy must:
 

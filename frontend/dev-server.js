@@ -56,6 +56,10 @@ function proxy(req, res) {
     return res.end('Bad request');
   }
   const headers = { ...req.headers, host: target.host };
+  // Keep generated public URLs (including /uploads) pointed at the frontend
+  // origin. Preserve reverse-proxy-supplied forwarded headers when present.
+  headers['x-forwarded-proto'] = headers['x-forwarded-proto'] || 'http';
+  headers['x-forwarded-host'] = headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
   const upstream = http.request({
     protocol: target.protocol,
     hostname: target.hostname,

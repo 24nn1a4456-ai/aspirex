@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node backend/server.js",
     "dev": "node backend/server.js",
-    "test": "node --test backend/tests/interview.test.js"
+    "test": "node --test backend/tests/interview.test.js backend/tests/production-server.test.js"
   },
   "keywords": [
     "education",

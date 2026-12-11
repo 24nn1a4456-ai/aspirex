@@ -427,6 +427,40 @@ function readRawBody(req, maxBytes = 15 * 1024 * 1024) {
 
 // Name-aware speech-to-text instruction. The profile name is a spelling hint
 // only: the audio remains the source of truth and names are never inserted.
+function wavBufferHasAudibleSamples(buf, sampleThreshold = 32) {
+  if (!Buffer.isBuffer(buf) || buf.length < 44) return true; // Unknown/truncated formats require provider inspection.
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return true;
+
+  let offset = 12;
+  let pcm16 = false;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.toString('ascii', offset, offset + 4);
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    if (chunkId === 'fmt ' && chunkSize >= 16 && dataStart + 16 <= buf.length) {
+      pcm16 = buf.readUInt16LE(dataStart) === 1 && buf.readUInt16LE(dataStart + 14) === 16;
+    }
+    if (chunkId === 'data') {
+      if (!pcm16) return true; // Another encoding requires provider inspection.
+      const dataEnd = Math.min(buf.length, dataStart + chunkSize);
+      for (let i = dataStart; i + 1 < dataEnd; i += 2) {
+        if (Math.abs(buf.readInt16LE(i)) > sampleThreshold) return true;
+      }
+      return false; // RIFF/WAVE PCM16 data contains no audible samples.
+    }
+    offset = dataStart + chunkSize + (chunkSize % 2);
+  }
+  return true; // No data chunk; let provider inspection decide.
+}
+
+function base64WavIsKnownSilent(audioBase64, mimeType) {
+  if (String(mimeType || '').toLowerCase() !== 'audio/wav') return false;
+  let buf;
+  try { buf = Buffer.from(String(audioBase64 || ''), 'base64'); }
+  catch { return false; }
+  return !wavBufferHasAudibleSamples(buf);
+}
+
 function buildSttInstruction(user, body, extra) {
   const explicit = String(
     (body && (body.nameHint || body.candidateName || body.speakerName)) || ''
@@ -441,7 +475,9 @@ function buildSttInstruction(user, body, extra) {
     'Never invent, add, complete, or guess an initial, title, first name, or surname that was not clearly audible.',
     'Do not translate, summarize, paraphrase, or rewrite the answer.',
     'Keep filler words that were actually spoken; do not add words the speaker did not say.',
-    'If a word or name is unclear, transcribe the closest sounds you hear instead of substituting a different name.'
+    'If a word or name is unclear, transcribe the closest sounds you hear instead of substituting a different name.',
+    'If audio is silent, blank, noise-only, or contains no clearly spoken words, return an empty transcript.',
+    'Never output a name or any other words merely because a spelling hint was provided.'
   ];
   if (hint) {
     lines.push(
@@ -761,6 +797,82 @@ function extractTextFromPdfBuffer(buf) {
 }
 
 // ── Gemini API Proxy with Model Fallback & Strict Error Reporting ──
+function safeProviderMessage(value) {
+  return String(value || '')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted-google-key]')
+    .replace(/(key|api_key|apikey|access_token|authorization)=([^&\s]+)/gi, '$1=[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .slice(0, 1000);
+}
+
+function callGeminiRest(model, payload = {}) {
+  return new Promise((resolve, reject) => {
+    if (!GEMINI_API_KEY) {
+      const err = new Error('GEMINI_API_KEY is not configured on the server.');
+      err.code = 'NO_API_KEY';
+      err.statusCode = 503;
+      reject(err);
+      return;
+    }
+
+    const body = JSON.stringify(payload);
+    const options = {
+      hostname: 'generativelanguage.googleapis.com',
+      port: 443,
+      path: `/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body)
+      },
+      timeout: 60000
+    };
+
+    const req = https.request(options, apiRes => {
+      let responseBody = '';
+      apiRes.on('data', chunk => { responseBody += chunk; });
+      apiRes.on('end', () => {
+        let parsed;
+        try { parsed = JSON.parse(responseBody); }
+        catch {
+          const err = new Error('Malformed response from AI provider.');
+          err.statusCode = 502;
+          reject(err);
+          return;
+        }
+
+        if (apiRes.statusCode >= 400) {
+          const providerMessage = parsed && parsed.error && parsed.error.message
+            ? parsed.error.message
+            : `AI provider returned HTTP ${apiRes.statusCode}.`;
+          const err = new Error(safeProviderMessage(providerMessage));
+          err.statusCode = apiRes.statusCode;
+          reject(err);
+          return;
+        }
+
+        resolve(parsed || {});
+      });
+    });
+
+    req.on('error', err => {
+      const wrapped = new Error(`Network interruption while contacting AI service: ${safeProviderMessage(err.message || 'unknown')}`);
+      wrapped.code = err.code || 'NETWORK_ERROR';
+      wrapped.statusCode = 502;
+      reject(wrapped);
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      const err = new Error('AI service timed out. Please retry.');
+      err.code = 'TIMEOUT';
+      err.statusCode = 504;
+      reject(err);
+    });
+    req.write(body);
+    req.end();
+  });
+}
+
 function extractJsonFromText(text) {
   if (!text) return null;
   let cleaned = String(text).trim();
@@ -2389,9 +2501,17 @@ Rules:
       const audioBase64 = String(body.audioBase64 || '').trim();
       const mimeType = String(body.mimeType || 'audio/webm').split(';')[0].trim();
       if (!audioBase64) return sendJson(res, 400, { success: false, error: 'No audio data provided.' });
+      if (base64WavIsKnownSilent(audioBase64, mimeType)) {
+        return sendJson(res, 200, { success: true, provider: 'local-silence-check', transcript: '' });
+      }
       if (GEMINI_API_KEY) {
-        const apiRes = await callGeminiRest('gemini-2.5-flash', {
-          contents: [{ parts: [{ text: buildSttInstruction(user, body), inlineData: { mimeType, data: audioBase64 } }] }]
+        const apiRes = await callGeminiRest('gemini-3.5-flash-lite', {
+          contents: [{
+            parts: [
+              { text: buildSttInstruction(user, body) },
+              { inlineData: { mimeType, data: audioBase64 } }
+            ]
+          }]
         });
         const transcript = (apiRes && apiRes.candidates && apiRes.candidates[0] && apiRes.candidates[0].content && apiRes.candidates[0].content.parts && apiRes.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()) || '';
         return sendJson(res, 200, { success: true, provider: 'gemini', transcript });
@@ -2407,9 +2527,6 @@ Rules:
   if (urlPath === '/api/stt/transcribe' && req.method === 'POST') {
     const user = getAuthenticatedUser(req, readDb());
     if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to transcribe audio.' });
-    if (!GEMINI_API_KEY) {
-      return sendJson(res, 503, { success: false, code: 'NO_STT_KEY', error: 'Server transcription is not configured; using browser speech recognition.' });
-    }
     try {
       const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       let audioBase64 = '';
@@ -2426,10 +2543,17 @@ Rules:
         if (contentType) mimeType = contentType;
       }
       if (!audioBase64) return sendJson(res, 400, { success: false, error: 'No audio data provided.' });
-      const apiRes = await callGeminiRest('gemini-2.5-flash', {
+      if (base64WavIsKnownSilent(audioBase64, mimeType)) {
+        return sendJson(res, 200, { success: true, provider: 'local-silence-check', transcript: '' });
+      }
+      if (!GEMINI_API_KEY) {
+        return sendJson(res, 503, { success: false, code: 'NO_STT_KEY', error: 'Server transcription is not configured; using browser speech recognition.' });
+      }
+      const apiRes = await callGeminiRest('gemini-3.5-flash-lite', {
         contents: [{
           parts: [
-            { text: buildSttInstruction(user, hintBody), inlineData: { mimeType, data: audioBase64 } }
+            { text: buildSttInstruction(user, hintBody) },
+            { inlineData: { mimeType, data: audioBase64 } }
           ]
         }]
       });
@@ -2447,13 +2571,6 @@ Rules:
     if (!user) {
       return sendJson(res, 401, { success: false, error: 'Please sign in to transcribe audio.' });
     }
-    if (!GEMINI_API_KEY) {
-      return sendJson(res, 503, {
-        success: false,
-        code: 'NO_API_KEY',
-        error: 'Server audio transcription requires GEMINI_API_KEY in .env.'
-      });
-    }
     try {
       const body = await readJsonBody(req, 10 * 1024 * 1024);
       const audioBase64 = String(body.audioBase64 || '').trim();
@@ -2461,14 +2578,25 @@ Rules:
       if (!audioBase64) {
         return sendJson(res, 400, { success: false, error: 'No audio data provided.' });
       }
+      if (base64WavIsKnownSilent(audioBase64, mimeType)) {
+        return sendJson(res, 200, { success: true, transcript: '' });
+      }
+      if (!GEMINI_API_KEY) {
+        return sendJson(res, 503, {
+          success: false,
+          code: 'NO_API_KEY',
+          error: 'Server audio transcription requires GEMINI_API_KEY in .env.'
+        });
+      }
       const geminiPayload = {
         contents: [{
           parts: [
-            { text: buildSttInstruction(user, body), inlineData: { mimeType, data: audioBase64 } }
+            { text: buildSttInstruction(user, body) },
+            { inlineData: { mimeType, data: audioBase64 } }
           ]
         }]
       };
-      const apiRes = await callGeminiRest('gemini-2.5-flash', geminiPayload);
+      const apiRes = await callGeminiRest('gemini-3.5-flash-lite', geminiPayload);
       const transcript = (apiRes && apiRes.candidates && apiRes.candidates[0] &&
         apiRes.candidates[0].content && apiRes.candidates[0].content.parts &&
         apiRes.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()) || '';
