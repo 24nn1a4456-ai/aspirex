@@ -1025,7 +1025,7 @@ test('Auth gate always renders a visible state instead of an empty welcome dialo
   assert.ok(/setTimeout\(function \(\) \{[\s\S]*?settleAuth\(null\)/.test(appJs), 'auth safety timeout missing');
   assert.ok(authCss.includes('.auth-checking'), 'auth checking style missing');
   // Cache-busted assets so the hardened gate is actually loaded.
-  assert.ok(html.includes('js/app.js?v=22'), 'app.js cache-bust not bumped');
+  assert.ok(html.includes('js/app.js?v=23'), 'app.js cache-bust not bumped');
   assert.ok(html.includes('css/auth-gate.css?v=6'), 'auth-gate.css cache-bust not bumped');
 });
 
@@ -1118,6 +1118,17 @@ test('Compatibility interview completion emits rich six-criteria reports without
   const countAfterRepeat = JSON.parse(fs.readFileSync(tmpDbPath, 'utf8')).interviews.filter(item => item.id === sessionId).length;
   assert.equal(countBeforeRepeat, 1);
   assert.equal(countAfterRepeat, 1);
+});
+
+test('Course details render admin uploaded resources with safe links', () => {
+  const root = path.join(__dirname, '..', '..');
+  const app = fs.readFileSync(path.join(root, 'frontend/js/app.js'), 'utf8');
+  assert.ok(app.includes('function safeResourceUrl'));
+  assert.ok(app.includes('var resourceLink = safeResourceUrl(course.url);'));
+  assert.ok(app.includes('Course Resource'));
+  assert.ok(app.includes('Open course resource'));
+  assert.ok(app.includes('rel="noopener noreferrer"'));
+  assert.ok(!app.includes('javascript:')); // no injected scheme handling
 });
 
 test('/admin serves admin.html and every admin mutation refreshes public content', () => {

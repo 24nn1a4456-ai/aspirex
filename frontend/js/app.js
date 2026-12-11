@@ -709,6 +709,11 @@
   }
 
   // ── Render Dedicated Course Detail View ──
+  function safeResourceUrl(value) {
+    var url = String(value == null ? "" : value).trim();
+    return /^(https?:\/\/|\/)/i.test(url) ? url : "";
+  }
+
   function renderCourseDetail(courseId) {
     var container = $("course-detail-container");
     if (!container) return;
@@ -729,6 +734,7 @@
     }
 
     var isEnrolled = S.enrolled.indexOf(course.title) >= 0 || S.enrolled.indexOf(course.id) >= 0;
+    var resourceLink = safeResourceUrl(course.url);
 
     // Build outcomes HTML
     var outcomesHtml = (course.learnOutcomes || []).map(function (o) {
@@ -823,6 +829,14 @@
       '</a>' +
       '</div>' +
       '</div>' +
+
+      // Course resource / uploaded file supplied by admin
+      (resourceLink ?
+        '<div class="card" style="margin-top:24px;margin-bottom:24px">' +
+        '<h3>Course Resource</h3>' +
+        '<p style="color:var(--mut);margin:4px 0 14px">Open the file or enrollment link supplied for this course.</p>' +
+        '<a class="btn lb" href="' + E(resourceLink) + '" target="_blank" rel="noopener noreferrer">Open course resource ↗</a>' +
+        '</div>' : '') +
 
       // Split Content Layout
       '<div class="detail-split-grid">' +
