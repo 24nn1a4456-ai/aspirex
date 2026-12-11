@@ -5,12 +5,14 @@ implements. It intentionally contains **no secret values**.
 
 ## Architecture
 
-- `backend/server.js` is the API, authentication and static-file server. It
-  serves `frontend/` and every `/api/*` route from one Node process.
+- `backend/server.js` is the API and authentication server. It serves every
+  `/api/*` route; it is not the production frontend web server.
 - `frontend/dev-server.js` is a **development-only** static server + proxy. It
   serves `frontend/` and proxies `/api` and `/uploads` to the backend.
 - The active interview UI is `frontend/interview-app/interview-app.js` mounted
   in `#aspirex-interview-root`. It uses same-origin relative `/api` URLs.
+- The admin portal is `frontend/admin.html`; both `/admin` and `/admin.html`
+  should serve it. Admin APIs remain backend-only under `/api/admin/*`.
 - The browser and API must be served from the **same origin** in production.
   Route `/api` and `/uploads` to the backend at the reverse proxy; do not run
   `frontend/dev-server.js` in production.
@@ -45,12 +47,20 @@ for hermetic automated tests.
 
 ## Startup commands
 
-Backend (API + static frontend, same origin):
+Backend API:
 
 ```bash
 cd /srv/aspirexa
 npm ci --omit=dev        # no runtime dependencies today; keeps installs reproducible
 NODE_ENV=production PORT=3000 node backend/server.js
+```
+
+Production frontend + reverse proxy (same origin; serve `frontend/` as `root`,
+not `frontend/dev-server.js`):
+
+```bash
+nginx -t                 # validate the site configuration
+nginx -s reload          # or use the host service manager to restart nginx
 ```
 
 Health check:
@@ -77,7 +87,8 @@ origin and proxies `/api` and `/uploads`; it is not a production requirement.
 
 The proxy must:
 
-1. Serve `frontend/` as static files for `/` and the SPA entry point.
+1. Serve `frontend/` as static files for `/`, `/admin`, `/admin.html`, and the
+   SPA entry point.
 2. Forward `/api/*` and `/uploads/*` to the backend unchanged (method, body,
    cookies, `Authorization`, `Origin`, `X-Forwarded-Proto`, `X-Forwarded-Host`).
 3. Preserve `Set-Cookie` from the backend (do not strip it).
@@ -115,6 +126,9 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $host;
   }
+
+  location = /admin { rewrite ^ /admin.html last; }
+  location = /admin/ { rewrite ^ /admin.html last; }
 
   location / {
     try_files $uri $uri/ /index.html;

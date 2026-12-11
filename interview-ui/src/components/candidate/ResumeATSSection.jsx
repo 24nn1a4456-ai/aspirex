@@ -179,7 +179,7 @@ export const ResumeATSSection = () => {
         >
           <input
             type="file"
-            accept=".pdf,.txt"
+            accept=".pdf,.txt,.docx"
             id="resume-file-input"
             className="hidden"
             onChange={(e) => {
@@ -199,7 +199,7 @@ export const ResumeATSSection = () => {
           </h3>
 
           <p className="text-xs sm:text-sm text-slate-400 mb-5">
-            Supports PDF and TXT files (Max 20MB)
+            Supports PDF, DOCX and TXT files (Max 20MB)
           </p>
 
           <div className="flex items-center justify-center gap-3">

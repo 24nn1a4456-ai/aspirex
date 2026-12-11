@@ -228,6 +228,7 @@ export const AIMockInterviewPage = () => {
     return localStorage.getItem('rsj_raw_resume_text') || '';
   });
   const [isScanning, setIsScanning] = useState(false);
+  const resumeProcessingRequestRef = useRef(0);
   const [scanProgress, setScanProgress] = useState(0);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pastedText, setPastedText] = useState('');
@@ -556,6 +557,7 @@ export const AIMockInterviewPage = () => {
   const autoSubmitFiredRef = useRef(false);
   const submitAnswerRef = useRef(null);
   const submitInFlightRef = useRef(false);
+  const transcriptionFailedRef = useRef(false);
   const currentQRef = useRef(questions[0]);
 
   // ElevenLabs TTS refs
@@ -837,6 +839,8 @@ export const AIMockInterviewPage = () => {
   // HANDLERS FOR SETUP STAGE (PICTURE 1)
   // ==========================================
   const handleClearResume = () => {
+    resumeProcessingRequestRef.current += 1;
+    setIsScanning(false);
     setUploadedFileName(null);
     setRawResumeText('');
     setAnalysisResult(null);
@@ -880,12 +884,18 @@ export const AIMockInterviewPage = () => {
   };
 
   const processResumeContent = (name, text, roleToUse = targetRole) => {
+    if (!text || !String(text).trim()) {
+      if (typeof addToast === 'function') addToast('No readable text found in this resume.', 'error');
+      return;
+    }
+    const requestId = ++resumeProcessingRequestRef.current;
     setIsScanning(true);
     setScanProgress(25);
 
-    setTimeout(() => setScanProgress(60), 300);
-    setTimeout(() => setScanProgress(90), 600);
+    setTimeout(() => { if (requestId === resumeProcessingRequestRef.current) setScanProgress(60); }, 300);
+    setTimeout(() => { if (requestId === resumeProcessingRequestRef.current) setScanProgress(90); }, 600);
     setTimeout(() => {
+      if (requestId !== resumeProcessingRequestRef.current) return;
       setScanProgress(100);
       setIsScanning(false);
       setUploadedFileName(name);
@@ -911,9 +921,14 @@ export const AIMockInterviewPage = () => {
     if (!file) return;
     try {
       const content = await readResumeFile(file);
-      processResumeContent(file.name, content || ('Resume: ' + file.name));
+      if (!content || !content.trim()) throw new Error('No readable text found in this resume.');
+      processResumeContent(file.name, content);
     } catch (e) {
-      processResumeContent(file.name, 'Resume: ' + file.name);
+      resumeProcessingRequestRef.current += 1;
+      setIsScanning(false);
+      const message = e?.message || 'Could not read that file. Please upload a real PDF, DOCX, or TXT resume.';
+      if (typeof addToast === 'function') addToast(message, 'error');
+      else if (typeof window !== 'undefined') window.alert(message);
     }
   };
 
@@ -1516,6 +1531,7 @@ export const AIMockInterviewPage = () => {
   const appendTranscript = (text) => {
     const chunk = (text || '').trim();
     if (!chunk) return;
+    transcriptionFailedRef.current = false;
     accumulatedTranscriptRef.current = `${accumulatedTranscriptRef.current} ${chunk}`.replace(/\s+/g, ' ').trim();
     setCompanionText(accumulatedTranscriptRef.current);
     lastCandidateSpokeTimeRef.current = Date.now();
@@ -1551,15 +1567,25 @@ export const AIMockInterviewPage = () => {
         signal: controller.signal,
       });
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        console.warn('Sarvam STT unavailable, status:', res.status, errText);
+        await res.text().catch(() => ''); // Drain the response without logging sensitive provider output.
+        console.warn('Sarvam STT unavailable, status:', res.status);
+        transcriptionFailedRef.current = true;
+        setMicError('Speech transcription failed. Please retry your answer, type it below, or use Skip Question.');
         noteSarvamFailure(res.status);
         return;
       }
       sarvamFailureCountRef.current = 0;
       const data = await res.json().catch(() => ({}));
-      if (data?.transcript) appendTranscript(data.transcript);
+      if (data?.transcript) {
+        appendTranscript(data.transcript);
+        setMicError('');
+      } else {
+        transcriptionFailedRef.current = true;
+        setMicError('No speech was transcribed. Please retry your answer, type it below, or use Skip Question.');
+      }
     } catch (err) {
+      transcriptionFailedRef.current = true;
+      setMicError('Speech transcription failed. Please retry your answer, type it below, or use Skip Question.');
       console.warn('Sarvam STT notice:', err.message);
       noteSarvamFailure(0);
     } finally {
@@ -2151,6 +2177,7 @@ export const AIMockInterviewPage = () => {
     if (!SpeechRecognition) {
       // No recording and no Web Speech API available.
       sttEngineRef.current = 'none';
+      transcriptionFailedRef.current = true;
       setIsRecording(false);
       setMicError((prev) => prev || 'Voice input is not supported in this browser. Please type your answer instead.');
       return;
@@ -2200,6 +2227,8 @@ export const AIMockInterviewPage = () => {
           .trim();
 
         if (combined) {
+          transcriptionFailedRef.current = false;
+          setMicError('');
           setCompanionText(combined);
           lastCandidateSpokeTimeRef.current = Date.now();
           markVoiceActivity();
@@ -2215,6 +2244,7 @@ export const AIMockInterviewPage = () => {
         if (fatal.includes(e?.error) && sttEngineRef.current === 'browser') {
           try { recognition.abort(); } catch { }
           sttEngineRef.current = 'none';
+          transcriptionFailedRef.current = true;
           setIsRecording(false);
           setMicError(describeMediaError({ name: e?.error }));
         }
@@ -2253,6 +2283,7 @@ export const AIMockInterviewPage = () => {
   // real-time transcription with zero external API dependency), falling back to
   // Sarvam Batch STT when Web Speech is unavailable.
   const startSpeechRecognition = () => {
+    transcriptionFailedRef.current = false;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       ensureAudioStream().catch(() => {});
@@ -2475,7 +2506,19 @@ export const AIMockInterviewPage = () => {
     setIsProcessing(true);
 
     // Flush the in-flight Sarvam recording so the candidate's last words are captured.
-    await flushSarvamRecording();
+    try {
+      await flushSarvamRecording();
+    } catch (err) {
+      console.warn('Answer transcription flush notice:', err?.message || err);
+      transcriptionFailedRef.current = true;
+      setMicError('Speech transcription failed. Please retry your answer, type it below, or use Skip Question.');
+      submitInFlightRef.current = false;
+      setIsProcessing(false);
+      setAgentState('LISTENING');
+      agentStateRef.current = 'LISTENING';
+      autoSubmitFiredRef.current = false;
+      return;
+    }
 
     // 1. Stop Speech-to-Text
     stopSpeechRecognition();
@@ -2485,6 +2528,20 @@ export const AIMockInterviewPage = () => {
 
     // Prefer the ref (updated synchronously, after the pending segment flush).
     const recordedText = forceSkip ? '' : (accumulatedTranscriptRef.current || companionText || '').trim();
+
+    // An STT outage, provider error, or empty transcription is not an empty
+    // successful answer. Keep the current question active and require retry,
+    // typed correction, or an explicit Skip Question action.
+    if (!forceSkip && !recordedText) {
+      setMicError((prev) => prev || 'No speech was transcribed. Please retry your answer, type it below, or use Skip Question.');
+      submitInFlightRef.current = false;
+      setIsProcessing(false);
+      setAgentState('LISTENING');
+      agentStateRef.current = 'LISTENING';
+      autoSubmitFiredRef.current = false;
+      return;
+    }
+
     const words = recordedText.split(/\s+/).filter(Boolean);
     const isSilent = forceSkip || words.length < 3 || recordedText.toLowerCase().includes('candidate provided verbal answer') || recordedText.toLowerCase().includes('no response');
 
@@ -2844,9 +2901,10 @@ export const AIMockInterviewPage = () => {
       }
 
       if (!currentSid) {
-        currentSid = `isess_local_${Date.now()}`;
-        setSessionId(currentSid);
-        localStorage.setItem('last_interview_session_id', currentSid);
+        const message = 'Unable to create a verified interview session. Please check your connection and retry.';
+        if (typeof addToast === 'function') addToast(message, 'error');
+        setIsProcessing?.(false);
+        return;
       }
 
       setSessionActive(true);
@@ -3082,15 +3140,8 @@ export const AIMockInterviewPage = () => {
         startCamera();
       }
 
-      // If candidate has no custom uploaded resume yet, populate their candidate profile resume so questions are tailored
-      if (!uploadedFileName && !rawResumeText) {
-        const candName = currentUser?.name || currentUser?.fullName || 'Candidate';
-        const candBranch = currentUser?.branch || 'Computer Science';
-        const candDegree = currentUser?.degree || 'B.Tech';
-        const candSkills = ['Python', 'Data Structures', 'SQL', 'Algorithms', 'Web Development', 'React', 'Git'];
-        const autoResume = `${candName} - Software Engineer\nEducation: ${candDegree} in ${candBranch}\nSkills: ${candSkills.join(', ')}\nProjects:\n• Full-Stack Application: Designed and built scalable web services using ${candSkills.slice(0, 3).join(', ')}.\n• Algorithmic Problem Solver: Implemented efficient data structures and algorithms in Python.`;
-        processResumeContent(`${candName.replace(/\s+/g, '_')}_Resume.pdf`, autoResume, targetRole || 'Software Engineer');
-      }
+      // Resume is optional. Never invent resume content for a candidate; use
+      // role-based questions when no genuine document was uploaded.
     }
   }, [currentUser?.id, sessionActive, uploadedFileName, rawResumeText, targetRole]);
 
@@ -3820,7 +3871,7 @@ export const AIMockInterviewPage = () => {
             >
               <input
                 type="file"
-                accept=".pdf,.txt"
+                accept=".pdf,.txt,.docx"
                 id="resume-file-input"
                 className="hidden"
                 onChange={(e) => {
@@ -3840,7 +3891,7 @@ export const AIMockInterviewPage = () => {
                       {uploadedFileName ? `Resume Uploaded: ${uploadedFileName}` : 'Drag & drop your resume here'}
                     </h3>
                     <p className="text-[11px] text-slate-500 font-sans">
-                      Supports PDF and TXT files (Max 20MB) • ATS & Skill Match
+                      Supports PDF, DOCX and TXT files (Max 20MB) • ATS & Skill Match
                     </p>
                   </div>
                 </div>
@@ -4670,6 +4721,10 @@ export const AIMockInterviewPage = () => {
                       onChange={(e) => {
                         setCompanionText(e.target.value);
                         accumulatedTranscriptRef.current = e.target.value;
+                        if (e.target.value.trim()) {
+                          transcriptionFailedRef.current = false;
+                          setMicError('');
+                        }
                       }}
                       placeholder={`Microphone is ${isRecording ? 'listening live' : 'ready'}. Speak clearly to answer Question ${currentQIndex + 1} (voice speech-to-text, or type directly)...`}
                       className="w-full min-h-[110px] sm:min-h-[130px] max-h-[180px] overflow-y-auto bg-white border border-slate-200 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 rounded-xl p-3 sm:p-4 text-sm sm:text-base text-slate-800 leading-relaxed shadow-2xs font-sans resize-none transition-all outline-none"

@@ -164,7 +164,7 @@ export const getRoleDefaults = (role = 'Software Engineer') => {
 };
 
 export const RESUME_MAX_BYTES = 20 * 1024 * 1024;
-export const RESUME_ALLOWED_EXTENSIONS = ['.pdf', '.txt'];
+export const RESUME_ALLOWED_EXTENSIONS = ['.pdf', '.txt', '.docx'];
 
 export const getResumeExtension = (fileName = '') => {
   const name = String(fileName || '');
@@ -181,7 +181,7 @@ export const validateResumeFile = (file) => {
 
   const extension = getResumeExtension(file.name);
   if (!RESUME_ALLOWED_EXTENSIONS.includes(extension)) {
-    return { ok: false, error: 'Only PDF and TXT resumes are supported.' };
+    return { ok: false, error: 'Only PDF, DOCX and TXT resumes are supported.' };
   }
   if (!file.size || Number(file.size) <= 0) {
     return { ok: false, error: 'The selected file is empty.' };
@@ -525,6 +525,40 @@ export const extractTextFromPdf = async (arrayBuffer) => {
 };
 
 /**
+ * Extract DOCX text through the existing backend resume API. The ZIP/XML
+ * parsing stays server-side; no document contents are written to disk.
+ */
+const readResumeFileDocx = async (file) => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunkSize = 32 * 1024;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  const fileBase64 = btoa(binary);
+
+  const base = typeof window !== 'undefined' && typeof window.ASPIREX_API_BASE === 'string'
+    ? window.ASPIREX_API_BASE.replace(/\/$/, '')
+    : '';
+  let token = '';
+  try { token = localStorage.getItem('rsj_token') || localStorage.getItem('token') || ''; } catch { }
+
+  const response = await fetch(base + '/api/ai/resume-parse', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ consent: true, extractOnly: true, fileBase64, fileName: file.name })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.success) {
+    throw new Error(data.error || 'Could not read that DOCX resume. Please upload a real PDF, DOCX, or TXT resume.');
+  }
+  const text = String(data.resumeText || '').trim();
+  if (!text) throw new Error('No readable text found in this DOCX resume.');
+  return text;
+};
+
+/**
  * Validate and read a resume file into plain text. Throws a user-facing error
  * when the file is the wrong type, too large, corrupt, or has no readable text.
  */
@@ -534,12 +568,16 @@ export const readResumeFile = async (file) => {
     throw new Error(validation.error);
   }
 
+  if (validation.extension === '.docx') {
+    return readResumeFileDocx(file);
+  }
+
   if (validation.extension === '.pdf') {
     const buffer = await file.arrayBuffer();
     const headerBytes = new Uint8Array(buffer.slice(0, 5));
     const header = String.fromCharCode(...headerBytes);
     if (header !== '%PDF-') {
-      throw new Error('The file is not a valid PDF. Please upload a real PDF or TXT resume.');
+      throw new Error('The file is not a valid PDF. Please upload a real PDF, DOCX, or TXT resume.');
     }
 
     const text = await extractTextFromPdf(buffer);

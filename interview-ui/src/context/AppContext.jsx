@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { apiUrl } from '../services/api';
 
 const AppContext = createContext(null);
 
@@ -11,7 +12,7 @@ export function AppProvider({ children }) {
   });
 
   useEffect(() => {
-    fetch('http://localhost:3000/api/auth/me', { credentials: 'include' })
+    fetch(apiUrl('/api/auth/me'), { credentials: 'include' })
       .then((r) => r.json())
       .then((data) => {
         if (data && data.user) {

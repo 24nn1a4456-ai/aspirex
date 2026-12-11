@@ -20,14 +20,8 @@
     var list = [];
     var base = typeof window.ASPIREX_API_BASE === "string" ? window.ASPIREX_API_BASE.replace(/\/$/, "") : "";
     if (base) list.push(base + path);
-    // Same origin (production / dev proxy) first, matching the React bundle.
+    // Same origin (production / dev proxy), matching the React bundle.
     list.push(path);
-    // Local development: frontend on :4000, API on :3000.
-    try {
-      if (location.port && location.port !== "3000") {
-        list.push(location.protocol + "//" + location.hostname + ":3000" + path.replace(/^\/api/, "/api"));
-      }
-    } catch (e) {}
     return list;
   }
 
@@ -186,12 +180,10 @@
 
     submitting = true;
     postCorrection(sessionId, payload).then(done).catch(function (err) {
-      // Even if the server is unreachable, still fix what the candidate sees so
-      // the report on this device is accurate.
-      done();
-      if (err && err.status === 404) {
-        showToast("Name corrected on this device. The session could not be found on the server.", true);
-      }
+      // Never claim a correction succeeded when the server rejected it or the
+      // session could not be reached. The original session/report is untouched.
+      showToast(err && err.message ? err.message : "Unable to correct the name. Please try again.", true);
+      // Keep the original visible name/report unchanged on every failure.
     }).then(function () {
       submitting = false;
     });

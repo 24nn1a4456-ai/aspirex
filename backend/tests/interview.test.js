@@ -1025,7 +1025,7 @@ test('Auth gate always renders a visible state instead of an empty welcome dialo
   assert.ok(/setTimeout\(function \(\) \{[\s\S]*?settleAuth\(null\)/.test(appJs), 'auth safety timeout missing');
   assert.ok(authCss.includes('.auth-checking'), 'auth checking style missing');
   // Cache-busted assets so the hardened gate is actually loaded.
-  assert.ok(html.includes('js/app.js?v=20'), 'app.js cache-bust not bumped');
+  assert.ok(html.includes('js/app.js?v=22'), 'app.js cache-bust not bumped');
   assert.ok(html.includes('css/auth-gate.css?v=6'), 'auth-gate.css cache-bust not bumped');
 });
 
@@ -1038,6 +1038,101 @@ test('Resume upload rejects unreadable or unsupported files instead of scoring t
   assert.ok(bundle.includes('Could not read that file'), 'resume extraction error fallback missing');
   assert.ok(!bundle.includes('catch{ho(i.name,"Resume: "+i.name)}'),
     'resume errors are silently accepted as empty resumes again');
-  // The active UI intentionally supports PDF and TXT only.
-  assert.ok(bundle.includes('Supports PDF and TXT files'), 'supported resume formats label changed');
+  // PDF, DOCX and TXT are accepted; invalid files are never scored as placeholders.
+  assert.ok(bundle.includes('Supports PDF, DOCX and TXT files'), 'supported resume formats label changed');
+});
+
+test('Admin, Google OAuth, and name correction use safe origins and honest failures', () => {
+  const root = path.join(__dirname, '..', '..');
+  const admin = fs.readFileSync(path.join(root, 'frontend/js/admin.js'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'frontend/js/app.js'), 'utf8');
+  const nameFix = fs.readFileSync(path.join(root, 'frontend/js/interview-name-fix.js'), 'utf8');
+  const server = fs.readFileSync(path.join(root, 'backend/server.js'), 'utf8');
+
+  assert.ok(!admin.includes("hostname + ':3000'"), 'admin still hard-codes backend port 3000');
+  assert.ok(!app.includes('location.hostname + ":3000"'), 'Google OAuth still hard-codes backend port 3000');
+  assert.ok(!nameFix.includes('location.hostname + ":3000"'), 'name correction still hard-codes backend port 3000');
+  assert.ok(!nameFix.includes('Name corrected on this device'), 'failed server correction is reported as success');
+  assert.ok(!server.includes("ADMIN_PASSWORD || 'aspirex2026'"), 'insecure admin password fallback returned');
+  assert.ok(!server.includes("ADMIN_USERNAME || 'admin123'"), 'insecure admin username fallback returned');
+});
+
+test('Resume processing never substitutes a filename placeholder or invents a resume', () => {
+  const root = path.join(__dirname, '..', '..');
+  const source = fs.readFileSync(path.join(root, 'interview-ui/src/pages/candidate/AIMockInterviewPage.jsx'), 'utf8');
+  assert.ok(!source.includes("processResumeContent(file.name, content || ('Resume: ' + file.name))"));
+  assert.ok(!source.includes("processResumeContent(file.name, 'Resume: ' + file.name)"));
+  assert.ok(!source.includes('const autoResume ='));
+  assert.ok(source.includes('transcriptionFailedRef'), 'failed transcription is not tracked');
+  assert.ok(source.includes('Resume is optional. Never invent resume content'));
+});
+
+test('Compatibility interview completion emits rich six-criteria reports without duplicate saved copies', async () => {
+  const reg = await requestJson('POST', '/api/auth/register', {
+    name: 'Report Schema Student',
+    email: `report-schema-${Date.now()}@example.com`,
+    password: 'password123'
+  });
+  assert.equal(reg.status, 201);
+  const cookie = reg.cookie;
+  const questionText = 'How would you design a scalable REST API with PostgreSQL?';
+  const created = await requestJson('POST', '/api/interview/session', {
+    targetRole: 'Backend Engineer',
+    questions: [{ id: 'schema-q1', questionText, topic: 'Backend' }]
+  }, cookie);
+  assert.equal(created.status, 200);
+  const sessionId = created.data.session.id;
+  const answerText = 'I would first clarify requirements, then design resources, validation, authentication, pagination, indexes, transactions, and error handling. Because scalability requires measuring latency, I would add caching only after profiling and testing edge cases.';
+  const answer = await requestJson('POST', '/api/interview/question/schema-q1/answer', {
+    sessionId,
+    questionText,
+    answerText,
+    telemetry: { eyeContact: 75, attention: 80, confidence: 85, emotion: 'Focused' }
+  }, cookie);
+  assert.equal(answer.status, 200);
+
+  const first = await requestJson('POST', `/api/interview/session/${sessionId}/complete`, {}, cookie);
+  assert.equal(first.status, 200);
+  const report = first.data.analysis;
+  assert.ok(Array.isArray(report.questionBreakdown));
+  assert.equal(report.questionBreakdown.length, 1);
+  const question = report.questionBreakdown[0];
+  assert.equal(question.transcript, answerText);
+  assert.equal(question.answerText, answerText);
+  assert.equal(question.score, question.overallScore);
+  assert.equal(question.feedback, question.aiFeedback);
+  assert.ok(question.overallScore > 0);
+  for (const key of ['technicalScore', 'communicationScore', 'confidenceScore', 'eyeContactScore']) assert.ok(Number.isFinite(question[key]));
+  for (const key of ['technicalCorrectness', 'conceptualUnderstanding', 'communicationClarity', 'relevance', 'problemSolvingAbility', 'completeness']) {
+    assert.ok(Number.isFinite(question.sixCriteria[key]));
+    assert.ok(Number.isFinite(report.sixCriteria[key]));
+  }
+  assert.equal(question.eyeContactScore, 75);
+  assert.equal(question.confidenceScore, 85);
+  assert.equal(report.questions.length, 1);
+  assert.equal(report.evaluatedCount, 1);
+  assert.equal(report.totalQuestionsAsked, 1);
+
+  const countBeforeRepeat = JSON.parse(fs.readFileSync(tmpDbPath, 'utf8')).interviews.filter(item => item.id === sessionId).length;
+  await requestJson('POST', `/api/interview/session/${sessionId}/complete`, {}, cookie);
+  const countAfterRepeat = JSON.parse(fs.readFileSync(tmpDbPath, 'utf8')).interviews.filter(item => item.id === sessionId).length;
+  assert.equal(countBeforeRepeat, 1);
+  assert.equal(countAfterRepeat, 1);
+});
+
+test('/admin serves admin.html and every admin mutation refreshes public content', () => {
+  const root = path.join(__dirname, '..', '..');
+  const devServer = fs.readFileSync(path.join(root, 'frontend/dev-server.js'), 'utf8');
+  const admin = fs.readFileSync(path.join(root, 'frontend/js/admin.js'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'frontend/js/app.js'), 'utf8');
+
+  assert.ok(devServer.includes("pathname === '/admin'") && devServer.includes("pathname === '/admin/'"));
+  assert.ok(devServer.includes("pathname = '/admin.html'"));
+  assert.ok(admin.includes('function notifyContentUpdated'));
+  assert.ok(admin.includes("localStorage.setItem('aspirex:content-updated'"));
+  assert.ok(admin.includes('notifyContentUpdated();'));
+  assert.ok(app.includes('var refreshQueued = false'));
+  assert.ok(app.includes('refreshQueued = true'));
+  assert.ok(app.includes('window.addEventListener("storage"'));
+  assert.ok(app.includes('e.key === "aspirex:content-updated"'));
 });

@@ -2681,8 +2681,7 @@
       // client configured. Otherwise the login card stays clean and no
       // "not configured" error is shown to students.
       if (isLogin) {
-        var apiRoot = (window.ASPIREX_API_BASE ||
-          (location.port === "3000" ? "" : location.protocol + "//" + location.hostname + ":3000")).replace(/\/$/, "");
+        var apiRoot = (window.ASPIREX_API_BASE || "").replace(/\/$/, "");
         var googleSlot = $("auth-google-slot");
         if (googleSlot) {
           fetch(apiRoot + "/api/auth/google/status", { credentials: "include" })
@@ -4336,8 +4335,9 @@
   }
 
   var inFlight = null;
+  var refreshQueued = false;
   function syncPublicContent() {
-    if (inFlight) return inFlight;
+    if (inFlight) { refreshQueued = true; return inFlight; }
     inFlight = fetch(apiUrl("/api/public/content"), { credentials: "include", cache: "no-store" })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -4348,7 +4348,11 @@
         return res;
       })
       .catch(function () { return null; })
-      .then(function (res) { inFlight = null; return res; });
+      .then(function (res) {
+        inFlight = null;
+        if (refreshQueued) { refreshQueued = false; return syncPublicContent(); }
+        return res;
+      });
     return inFlight;
   }
 
@@ -4361,4 +4365,7 @@
   });
   window.addEventListener("focus", syncPublicContent);
   window.addEventListener("aspirex:content-updated", syncPublicContent);
+  window.addEventListener("storage", function (e) {
+    if (e.key === "aspirex:content-updated") syncPublicContent();
+  });
 })();

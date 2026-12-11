@@ -61,8 +61,8 @@ function loadEnv() {
 const ENV = loadEnv();
 const GEMINI_API_KEY = (ENV.GEMINI_API_KEY || '').trim();
 const SARVAM_API_KEY = (ENV.SARVAM_API_KEY || '').trim();
-const ADMIN_USERNAME = (ENV.ADMIN_USERNAME || 'admin123').trim();
-const ADMIN_PASSWORD = (ENV.ADMIN_PASSWORD || 'aspirex2026');
+const ADMIN_USERNAME = String(ENV.ADMIN_USERNAME || '').trim();
+const ADMIN_PASSWORD = String(ENV.ADMIN_PASSWORD || '');
 const GOOGLE_CLIENT_ID = String(ENV.GOOGLE_CLIENT_ID || '').trim();
 const GOOGLE_CLIENT_SECRET = String(ENV.GOOGLE_CLIENT_SECRET || '').trim();
 const GOOGLE_OAUTH_REDIRECT = String(ENV.GOOGLE_OAUTH_REDIRECT || '').trim();
@@ -1047,7 +1047,7 @@ async function handleRequest(req, res) {
 
   const origin = req.headers.origin;
   const originAllowed = origin && (
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) ||
     (APP_BASE_URL && origin === APP_BASE_URL)
   );
   if (originAllowed) {
@@ -2772,7 +2772,7 @@ Return strictly valid JSON:
     const user = getAuthenticatedUser(req, readDb());
     if (!user) return sendJson(res, 401, { success: false, error: 'Please sign in to analyze your resume.' });
     try {
-      const data = await readJsonBody(req);
+      const data = await readJsonBody(req, 30 * 1024 * 1024);
       if (data.consent !== true) {
         return sendJson(res, 400, {
           success: false,
@@ -2783,11 +2783,13 @@ Return strictly valid JSON:
 
       let resumeText = String(data.resumeText || '').trim();
       const fileName = String(data.fileName || '').toLowerCase();
+      const extractOnly = data.extractOnly === true;
+      const maxFileBytes = extractOnly ? 20 * 1024 * 1024 : 4 * 1024 * 1024;
 
       if (!resumeText && data.fileBase64) {
         const buf = Buffer.from(String(data.fileBase64), 'base64');
-        if (buf.length > 4 * 1024 * 1024) {
-          return sendJson(res, 400, { success: false, error: 'Resume file exceeds 4 MB limit.' });
+        if (buf.length > maxFileBytes) {
+          return sendJson(res, 400, { success: false, error: `Resume file exceeds ${extractOnly ? 20 : 4} MB limit.` });
         }
         if (fileName.endsWith('.docx')) {
           resumeText = extractTextFromDocxBuffer(buf);
@@ -2799,6 +2801,18 @@ Return strictly valid JSON:
       }
 
       resumeText = resumeText.replace(/\0/g, '').trim();
+
+      if (extractOnly) {
+        if (!resumeText) {
+          return sendJson(res, 400, {
+            success: false,
+            code: 'NO_READABLE_TEXT',
+            error: 'Could not extract readable text from this document. Please upload a real PDF, DOCX, or TXT resume.'
+          });
+        }
+        return sendJson(res, 200, { success: true, resumeText, fileName });
+      }
+
       if (resumeText.length < 60) {
         return sendJson(res, 400, {
           success: false,
@@ -2923,6 +2937,7 @@ ${resumeText.slice(0, 6000)}
           null;
       }
       const answerText = String(body.answerText || body.transcript || '').trim();
+      const telemetry = body.telemetry || {};
       let evaluation = null;
       if (session) {
         const questionObj = (session.questions || []).find(q => q && (q.id === questionId || q.questionId === questionId)) || {};
@@ -2942,6 +2957,12 @@ ${resumeText.slice(0, 6000)}
           questionText,
           answerText,
           skipped: Boolean(body.skipped) || !answerText,
+          telemetry: {
+            eyeContact: Number(telemetry.eyeContact) || 0,
+            attention: Number(telemetry.attention) || 0,
+            confidence: Number(telemetry.confidence) || 0,
+            emotion: String(telemetry.emotion || 'Neutral')
+          },
           timestamp: new Date().toISOString()
         };
         if (existingIdx >= 0) session.answers[existingIdx] = record;
@@ -2949,7 +2970,6 @@ ${resumeText.slice(0, 6000)}
         session.updatedAt = new Date().toISOString();
         writeDb(db);
       }
-      const telemetry = body.telemetry || {};
       const clamped = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
       const answer = evaluation ? {
         overallScore: clamped(evaluation.score100 != null ? evaluation.score100 : evaluation.overallScore),
@@ -3022,39 +3042,103 @@ ${resumeText.slice(0, 6000)}
     if (action === 'complete' && req.method === 'POST') {
       const answers = Array.isArray(session.answers) ? session.answers : [];
       const stopWords = new Set(['what', 'when', 'where', 'which', 'that', 'this', 'with', 'from', 'have', 'your', 'about', 'would', 'could', 'should', 'tell', 'explain', 'describe', 'how', 'why', 'into', 'they', 'them', 'their']);
+      const clamped = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+      const percentFrom10 = (v) => clamped((Number(v) || 0) * 10);
+      const number = (v) => Number(v) || 0;
+      const sixCriteriaKeys = [
+        'technicalCorrectness',
+        'conceptualUnderstanding',
+        'communicationClarity',
+        'relevance',
+        'problemSolvingAbility',
+        'completeness',
+        'practicalApplication',
+        'logicalExplanation'
+      ];
+
       const evaluated = answers.map((a, idx) => {
         const qKeywords = String(a.questionText || '')
           .toLowerCase()
           .split(/[^a-z0-9_+#.-]+/)
           .filter(w => w.length > 3 && !stopWords.has(w));
         const resEval = interviewAgent.evaluateLocally({ text: a.questionText, keywords: qKeywords }, a.answerText, '', session);
-        const score = a.skipped ? 0 : Math.round(Number(resEval.score100 != null ? resEval.score100 : (resEval.overallScore || 0) * 10) || 0);
+        const answerText = String(a.answerText || '').trim();
+        const skipped = Boolean(a.skipped) || !answerText;
+        const score = skipped ? 0 : clamped(Number(resEval.score100 != null ? resEval.score100 : (resEval.overallScore || 0) * 10) || 0);
+        const telemetry = a.telemetry || {};
+        const sixCriteria = {};
+        sixCriteriaKeys.forEach(key => { sixCriteria[key] = skipped ? 0 : Math.round(number(resEval[key]) * 10) / 10; });
+        const aiFeedback = skipped ? 'Answer skipped by candidate. No analysis.' : (resEval.explanation || resEval.feedback || '');
+        const eyeContactScore = skipped ? 0 : clamped(telemetry.eyeContact);
+        const confidenceScore = skipped ? 0 : clamped(telemetry.confidence || percentFrom10(resEval.practicalApplication));
+        const communicationScore = skipped ? 0 : percentFrom10(resEval.communicationClarity);
+        const technicalScore = skipped ? 0 : percentFrom10(resEval.technicalCorrectness);
         return {
           questionNumber: idx + 1,
-          questionText: a.questionText,
-          answerText: a.answerText,
+          category: a.category || 'TECHNICAL',
+          questionText: a.questionText || '',
+          transcript: skipped ? '' : answerText,
+          answerText,
+          isSkipped: skipped,
+          overallScore: score,
           score,
-          feedback: resEval.explanation || resEval.feedback || ''
+          technicalScore,
+          communicationScore,
+          confidenceScore,
+          eyeContactScore,
+          attentionScore: skipped ? 0 : clamped(telemetry.attention),
+          dominantEmotion: skipped ? 'Neutral' : String(telemetry.emotion || 'Neutral'),
+          aiFeedback,
+          feedback: aiFeedback,
+          sixCriteria,
+          // Legacy aliases used by older saved-report readers.
+          candidateAnswer: skipped ? '' : answerText,
+          explanation: aiFeedback
         };
       });
-      const totalQuestions = Math.max(4, (session.questions && session.questions.length) || 0, evaluated.length);
-      const totalScore = evaluated.reduce((s, e) => s + e.score, 0);
-      const avgScore = totalQuestions ? Math.round(totalScore / totalQuestions) : 0;
+
+      const totalQuestions = Math.max(1, evaluated.length || ((session.questions && session.questions.length) || 0));
+      const totalScore = evaluated.reduce((s, e) => s + e.overallScore, 0);
+      const avgScore = Math.round(totalScore / totalQuestions);
+      const averageSix = {};
+      sixCriteriaKeys.forEach(key => {
+        averageSix[key] = evaluated.length
+          ? Math.round((evaluated.reduce((s, e) => s + number(e.sixCriteria && e.sixCriteria[key]), 0) / evaluated.length) * 10) / 10
+          : 0;
+      });
       const report = {
         id: sessId,
+        sessionId: sessId,
         userId: user.id,
         role: session.targetRole,
+        targetRole: session.targetRole,
         overallScore: avgScore,
+        confidenceScore: evaluated.length ? Math.round(evaluated.reduce((s, e) => s + e.confidenceScore, 0) / evaluated.length) : 0,
+        eyeContactScore: evaluated.length ? Math.round(evaluated.reduce((s, e) => s + e.eyeContactScore, 0) / evaluated.length) : 0,
+        attentionScore: evaluated.length ? Math.round(evaluated.reduce((s, e) => s + e.attentionScore, 0) / evaluated.length) : 0,
+        dominantEmotion: (evaluated.find(q => q.dominantEmotion && q.dominantEmotion !== 'Neutral') || {}).dominantEmotion || 'Neutral',
+        communicationScore: Math.round(number(averageSix.communicationClarity) * 10),
+        technicalKnowledgeScore: Math.round(number(averageSix.technicalCorrectness) * 10),
+        technicalScore: Math.round(number(averageSix.technicalCorrectness) * 10),
+        conceptualUnderstandingScore: Math.round(number(averageSix.conceptualUnderstanding) * 10),
+        relevanceScore: Math.round(number(averageSix.relevance) * 10),
+        problemSolvingScore: Math.round(number(averageSix.problemSolvingAbility) * 10),
+        completenessScore: Math.round(number(averageSix.completeness) * 10),
+        practicalApplicationScore: Math.round(number(averageSix.practicalApplication) * 10),
+        sixCriteria: averageSix,
+        questionBreakdown: evaluated,
         questions: evaluated,
         createdAt: session.createdAt,
-        completedAt: new Date().toISOString()
+        completedAt: new Date().toISOString(),
+        evaluatedCount: evaluated.filter(q => !q.isSkipped).length,
+        totalQuestionsAsked: evaluated.length
       };
       session.status = 'COMPLETED';
       session.report = report;
       db.interviews = db.interviews || [];
-      if (!db.interviews.some(i => i.id === sessId)) {
-        db.interviews.unshift(report);
-      }
+      const savedReportIdx = db.interviews.findIndex(i => i && i.id === sessId);
+      if (savedReportIdx >= 0) db.interviews[savedReportIdx] = { ...db.interviews[savedReportIdx], ...report };
+      else db.interviews.unshift(report);
       writeDb(db);
       return sendJson(res, 200, { success: true, analysis: report });
     }

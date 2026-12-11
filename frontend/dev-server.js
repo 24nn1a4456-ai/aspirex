@@ -68,11 +68,13 @@ function proxy(req, res) {
     upRes.pipe(res);
   });
   upstream.on('error', err => {
+    const reason = err.code || err.message || 'Backend unavailable';
+    const error = `Backend proxy error: ${reason}. Check BACKEND_URL and confirm backend/server.js is listening.`;
     if (!res.headersSent) {
       res.statusCode = 502;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
     }
-    res.end(JSON.stringify({ success: false, error: `Backend proxy error: ${err.message}` }));
+    res.end(JSON.stringify({ success: false, error, code: 'BACKEND_UNAVAILABLE' }));
   });
   req.pipe(upstream);
 }
@@ -135,6 +137,9 @@ const server = http.createServer((req, res) => {
     return res.end('Bad request');
   }
   if (pathname === '/') pathname = '/index.html';
+  // Keep the admin portal reachable at the conventional /admin URL. Without
+  // this, the SPA fallback would render the student application instead.
+  if (pathname === '/admin' || pathname === '/admin/') pathname = '/admin.html';
 
   const filePath = path.join(ROOT, path.normalize(pathname));
   if (!filePath.startsWith(ROOT)) {
